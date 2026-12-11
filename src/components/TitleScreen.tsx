@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   ChevronUp,
+  ArrowLeft,
 } from 'lucide-react';
 import { BOARD_PRESETS, PLAYER_PALETTES } from '../data/boards';
 import {
@@ -163,6 +164,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {/* Left Setup & Play Panel */}
           <div className="lg:col-span-5 flex flex-col gap-5">
             <div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playUiClick();
+                  onBackToPortal();
+                }}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 mb-3 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Games</span>
+              </button>
               <h1
                 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 leading-tight"
                 style={{ fontFamily: 'var(--font-display)' }}

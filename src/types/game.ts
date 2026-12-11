@@ -112,6 +112,7 @@ export interface OnlineRoomDoc {
   lastActionId: string;
   winnerId: string;
   winnerName: string;
+  updatedAtMs?: number;
 }
 
 export interface OnlineRoomPlayerDoc {
@@ -149,6 +150,7 @@ export interface XoxRoomDoc {
   turnCount: number;
   winnerSymbol: '' | 'X' | 'O' | 'DRAW';
   winnerName: string;
+  updatedAtMs?: number;
 }
 
 export type HistoryBoardPreset = 'classic' | 'wild' | 'xox_classic' | 'xox_bolt';

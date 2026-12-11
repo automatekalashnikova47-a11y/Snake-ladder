@@ -205,7 +205,7 @@ service cloud.firestore {
             && incoming().activePlayerId in existing().playerIds
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activePlayerId', 'lastMoveSummary', 'updatedAt'])
           )
-          // Action 3: Advance turn in active match
+          // Action 3: Advance turn or skip inactive player turn in active match
           || (
             existing().status == 'playing'
             && incoming().activePlayerId in existing().playerIds
@@ -215,6 +215,53 @@ service cloud.firestore {
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'activePlayerId', 'turnCount', 'lastRoll', 'lastMoveSummary',
+              'lastActionId', 'status', 'winnerId', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 4: Host closes waiting room
+          || (
+            existing().status == 'waiting'
+            && incoming().status == 'finished'
+            && incoming().winnerId == existing().hostId
+            && incoming().winnerName == 'Room Closed'
+            && incoming().lastMoveSummary.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerId', 'winnerName', 'lastMoveSummary', 'updatedAt'
+            ])
+          )
+          // Action 5: Guest leaves waiting room
+          || (
+            existing().status == 'waiting'
+            && existing().playerIds.size() >= 2
+            && incoming().playerIds.size() == existing().playerIds.size() - 1
+            && existing().playerIds.hasAll(incoming().playerIds)
+            && existing().hostId in incoming().playerIds
+            && incoming().lastMoveSummary.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerIds', 'lastMoveSummary', 'updatedAt'
+            ])
+          )
+          // Action 6: Player leaves active match (passes turn or forfeits to last remaining player)
+          || (
+            existing().status == 'playing'
+            && existing().playerIds.hasAll(incoming().playerIds)
+            && incoming().playerIds.size() >= 1
+            && incoming().activePlayerId in incoming().playerIds
+            && (
+              (
+                incoming().status == 'playing'
+                && incoming().playerIds.size() == existing().playerIds.size() - 1
+                && incoming().winnerId == ''
+                && incoming().winnerName == ''
+              )
+              || (
+                incoming().status == 'finished'
+                && incoming().winnerId in existing().playerIds
+                && incoming().winnerName.size() >= 1
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'playerIds', 'activePlayerId', 'turnCount', 'lastMoveSummary',
               'lastActionId', 'status', 'winnerId', 'winnerName', 'updatedAt'
             ])
           )
@@ -321,6 +368,41 @@ service cloud.firestore {
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'board', 'xQueue', 'oQueue', 'activePlayerId', 'turnCount',
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 3: Host closes waiting XOX room
+          || (
+            existing().status == 'waiting'
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().board == existing().board
+            && incoming().xQueue == existing().xQueue
+            && incoming().oQueue == existing().oQueue
+            && incoming().activePlayerId == existing().activePlayerId
+            && incoming().turnCount == existing().turnCount
+            && incoming().status == 'finished'
+            && incoming().winnerSymbol == 'DRAW'
+            && incoming().winnerName == 'Room Closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 4: Forfeit (player left) or turn timeout finishes active XOX match
+          || (
+            existing().status == 'playing'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().board == existing().board
+            && incoming().xQueue == existing().xQueue
+            && incoming().oQueue == existing().oQueue
+            && incoming().activePlayerId == existing().activePlayerId
+            && incoming().turnCount == existing().turnCount
+            && incoming().status == 'finished'
+            && incoming().winnerSymbol in ['X', 'O']
+            && incoming().winnerName.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'winnerSymbol', 'winnerName', 'updatedAt'
             ])
           )

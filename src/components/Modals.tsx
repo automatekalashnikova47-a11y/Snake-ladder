@@ -51,7 +51,9 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             {isOnline ? 'Match Menu' : 'Game Paused'}
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Press Esc anytime to return to the board.
+            {isOnline
+              ? 'Online match stays live (30s turn timer). Leaving forfeits to your opponent.'
+              : 'Press Esc anytime to return to the board.'}
           </p>
         </div>
 
@@ -88,10 +90,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <button
             type="button"
             onClick={onQuitToTitle}
-            className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-transparent hover:bg-slate-100 text-slate-600 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl bg-transparent hover:bg-rose-50 text-slate-600 hover:text-rose-600 font-semibold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
           >
             <Home className="w-4 h-4" />
-            <span>{isOnline ? 'Leave Room' : 'Back to Setup'}</span>
+            <span>{isOnline ? 'Leave & Forfeit' : 'Back to Setup'}</span>
           </button>
         </div>
       </div>

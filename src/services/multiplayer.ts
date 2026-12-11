@@ -286,7 +286,15 @@ export function subscribeToRoom(
   const unsubRoom = onSnapshot(
     doc(db, 'rooms', roomCode),
     (snapshot) => {
-      onRoom(snapshot.exists() ? (snapshot.data() as OnlineRoomDoc) : null);
+      if (!snapshot.exists()) {
+        onRoom(null);
+        return;
+      }
+      const data = snapshot.data() as OnlineRoomDoc & { updatedAt?: Timestamp };
+      onRoom({
+        ...data,
+        updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      });
     },
     (error) => {
       try {
@@ -322,6 +330,119 @@ export function subscribeToRoom(
     unsubRoom();
     unsubPlayers();
   };
+}
+
+export async function leaveOnlineRoom(params: {
+  room: OnlineRoomDoc;
+  players: OnlineRoomPlayerDoc[];
+  playerId: string;
+}): Promise<void> {
+  const { room, players, playerId } = params;
+  if (room.status === 'finished') return;
+
+  const roomRef = doc(db, 'rooms', room.code);
+  const leaverName =
+    players.find((p) => p.playerId === playerId)?.displayName || 'Player';
+
+  try {
+    if (room.status === 'waiting') {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerId: room.hostId,
+          winnerName: 'Room Closed',
+          lastMoveSummary: 'Host closed the room.',
+          updatedAt: serverTimestamp(),
+        });
+      } else if (room.playerIds.includes(playerId) && room.playerIds.length >= 2) {
+        const remainingIds = room.playerIds.filter((id) => id !== playerId);
+        await updateDoc(roomRef, {
+          playerIds: remainingIds,
+          lastMoveSummary: `${leaverName} left the lobby.`,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    if (room.status === 'playing' && room.playerIds.includes(playerId)) {
+      const remainingIds = room.playerIds.filter((id) => id !== playerId);
+      if (remainingIds.length === 0) return;
+
+      if (remainingIds.length === 1) {
+        const winnerId = remainingIds[0];
+        const winnerName =
+          players.find((p) => p.playerId === winnerId)?.displayName || 'Opponent';
+        await updateDoc(roomRef, {
+          playerIds: remainingIds,
+          activePlayerId: winnerId,
+          turnCount: room.turnCount + 1,
+          lastMoveSummary: `${leaverName} left — ${winnerName} wins!`.slice(0, 140),
+          lastActionId: `leave-${playerId}-${Date.now()}`.slice(0, 64),
+          status: 'finished',
+          winnerId,
+          winnerName: winnerName.slice(0, 32),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        let nextActiveId = room.activePlayerId;
+        let nextTurnCount = room.turnCount;
+        if (room.activePlayerId === playerId) {
+          const leaverIdx = room.playerIds.indexOf(playerId);
+          nextActiveId = room.playerIds[(leaverIdx + 1) % room.playerIds.length];
+          if (!remainingIds.includes(nextActiveId)) {
+            nextActiveId = remainingIds[0];
+          }
+          nextTurnCount = room.turnCount + 1;
+        }
+        await updateDoc(roomRef, {
+          playerIds: remainingIds,
+          activePlayerId: nextActiveId,
+          turnCount: nextTurnCount,
+          lastMoveSummary: `${leaverName} left the match.`.slice(0, 140),
+          lastActionId: `leave-${playerId}-${Date.now()}`.slice(0, 64),
+          status: 'playing',
+          winnerId: '',
+          winnerName: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal during unmount/pagehide exit
+  }
+}
+
+export async function skipInactiveOnlineTurn(params: {
+  room: OnlineRoomDoc;
+  players: OnlineRoomPlayerDoc[];
+}): Promise<void> {
+  const { room, players } = params;
+  if (room.status !== 'playing' || room.playerIds.length < 2) return;
+
+  const currentIdx = Math.max(0, room.playerIds.indexOf(room.activePlayerId));
+  const nextId = room.playerIds[(currentIdx + 1) % room.playerIds.length];
+  const timedOutName =
+    players.find((p) => p.playerId === room.activePlayerId)?.displayName || 'Player';
+  const nextName =
+    players.find((p) => p.playerId === nextId)?.displayName || 'Next player';
+
+  const roomPath = `rooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'rooms', room.code), {
+      activePlayerId: nextId,
+      turnCount: room.turnCount + 1,
+      lastRoll: room.lastRoll,
+      lastMoveSummary: `${timedOutName} timed out — ${nextName}'s turn.`.slice(0, 140),
+      lastActionId: `timeout-${room.turnCount}-${Date.now()}`.slice(0, 64),
+      status: 'playing',
+      winnerId: '',
+      winnerName: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, roomPath);
+  }
 }
 
 // ============================================================================
@@ -446,7 +567,15 @@ export function subscribeToXoxRoom(
   return onSnapshot(
     doc(db, 'xoxRooms', roomCode),
     (snapshot) => {
-      onRoom(snapshot.exists() ? (snapshot.data() as XoxRoomDoc) : null);
+      if (!snapshot.exists()) {
+        onRoom(null);
+        return;
+      }
+      const data = snapshot.data() as XoxRoomDoc & { updatedAt?: Timestamp };
+      onRoom({
+        ...data,
+        updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      });
     },
     (error) => {
       try {
@@ -456,6 +585,79 @@ export function subscribeToXoxRoom(
       }
     }
   );
+}
+
+export async function leaveXoxRoom(params: {
+  room: XoxRoomDoc;
+  playerId: string;
+}): Promise<void> {
+  const { room, playerId } = params;
+  if (room.status === 'finished') return;
+  const roomRef = doc(db, 'xoxRooms', room.code);
+
+  try {
+    if (room.status === 'waiting') {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'DRAW',
+          winnerName: 'Room Closed',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    if (room.status === 'playing' && room.guestId) {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'O',
+          winnerName: (room.guestName || 'Guest').slice(0, 24),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (playerId === room.guestId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'X',
+          winnerName: (room.hostName || 'Host').slice(0, 24),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal during exit
+  }
+}
+
+export async function claimXoxTimeoutWin(params: {
+  room: XoxRoomDoc;
+  winnerPlayerId: string;
+}): Promise<void> {
+  const { room, winnerPlayerId } = params;
+  if (
+    room.status !== 'playing' ||
+    !room.guestId ||
+    room.activePlayerId === winnerPlayerId
+  ) {
+    return;
+  }
+
+  const isHostWinner = winnerPlayerId === room.hostId;
+  const isGuestWinner = winnerPlayerId === room.guestId;
+  if (!isHostWinner && !isGuestWinner) return;
+
+  const path = `xoxRooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'xoxRooms', room.code), {
+      status: 'finished',
+      winnerSymbol: isHostWinner ? 'X' : 'O',
+      winnerName: (isHostWinner ? room.hostName : room.guestName).slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
 
 // ============================================================================

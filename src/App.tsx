@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
+  ArrowLeft,
+  Clock,
   Pause,
   Volume2,
   VolumeX,
@@ -36,9 +38,11 @@ import {
   createOnlineRoom,
   getOrCreateGuestPlayerId,
   joinOnlineRoom,
+  leaveOnlineRoom,
   loadUserMatchHistory,
   saveUserMatchHistory,
   sendOnlineEmote,
+  skipInactiveOnlineTurn,
   startOnlineMatch,
   subscribeToRoom,
 } from './services/multiplayer';
@@ -150,6 +154,7 @@ export default function App() {
   const [onlinePlayers, setOnlinePlayers] = useState<OnlineRoomPlayerDoc[]>([]);
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [onlineTurnSecondsLeft, setOnlineTurnSecondsLeft] = useState(30);
 
   // Optional Google Auth strictly for saving & viewing Match History
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -170,6 +175,12 @@ export default function App() {
   const lastRemoteActionRef = useRef<string>('');
   const localCommittedActionRef = useRef<string>('');
   const savedMatchKeyRef = useRef<string>('');
+  const turnInFlightRef = useRef(false);
+  const onlineRoomRef = useRef<OnlineRoomDoc | null>(null);
+  onlineRoomRef.current = onlineRoom;
+  const onlinePlayersRef = useRef<OnlineRoomPlayerDoc[]>([]);
+  onlinePlayersRef.current = onlinePlayers;
+  const skippedTurnKeyRef = useRef<string>('');
 
   // Parse ?game=xox&room=CODE or ?room=CODE invite query param on mount
   useEffect(() => {
@@ -284,7 +295,99 @@ export default function App() {
     return unsub;
   }, [activeRoomCode]);
 
+  // Notify Firestore if player closes tab/browser mid-match so opponents don't wait infinitely
+  useEffect(() => {
+    const onPageHide = () => {
+      const room = onlineRoomRef.current;
+      if (room && room.status !== 'finished') {
+        void leaveOnlineRoom({
+          room,
+          players: onlinePlayersRef.current,
+          playerId: localPlayerId,
+        });
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [localPlayerId]);
+
   const isOnlinePlaying = playMode === 'online' && Boolean(onlineRoom);
+
+  // 30s online turn timer so AFK/disconnected players never stall the match
+  useEffect(() => {
+    if (
+      !isOnlinePlaying ||
+      !onlineRoom ||
+      onlineRoom.status !== 'playing' ||
+      gameState !== 'PLAYING'
+    ) {
+      setOnlineTurnSecondsLeft(30);
+      return;
+    }
+
+    const elapsedSec = onlineRoom.updatedAtMs
+      ? Math.max(0, Math.min(28, Math.floor((Date.now() - onlineRoom.updatedAtMs) / 1000)))
+      : 0;
+    const deadlineMs = Date.now() + (30 - elapsedSec) * 1000;
+    setOnlineTurnSecondsLeft(Math.max(0, 30 - elapsedSec));
+
+    const timer = window.setInterval(() => {
+      setOnlineTurnSecondsLeft(Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000)));
+    }, 500);
+
+    return () => window.clearInterval(timer);
+  }, [
+    gameState,
+    isOnlinePlaying,
+    onlineRoom?.code,
+    onlineRoom?.status,
+    onlineRoom?.turnCount,
+    onlineRoom?.activePlayerId,
+  ]);
+
+  useEffect(() => {
+    if (
+      !isOnlinePlaying ||
+      !onlineRoom ||
+      onlineRoom.status !== 'playing' ||
+      onlineTurnSecondsLeft > 0 ||
+      isRolling ||
+      isAnimatingMove ||
+      onlineRoom.playerIds.length < 2
+    ) {
+      return;
+    }
+
+    const turnKey = `${onlineRoom.code}-${onlineRoom.turnCount}-${onlineRoom.activePlayerId}`;
+    if (skippedTurnKeyRef.current === turnKey) return;
+
+    const activeIdxInRoom = Math.max(0, onlineRoom.playerIds.indexOf(onlineRoom.activePlayerId));
+    const designatedSkipperId =
+      onlineRoom.playerIds[(activeIdxInRoom + 1) % onlineRoom.playerIds.length];
+    const shouldAutoSkip =
+      onlineRoom.activePlayerId === localPlayerId || designatedSkipperId === localPlayerId;
+    if (!shouldAutoSkip) return;
+
+    const grace = window.setTimeout(() => {
+      const latest = onlineRoomRef.current;
+      if (
+        latest &&
+        latest.status === 'playing' &&
+        latest.turnCount === onlineRoom.turnCount &&
+        latest.activePlayerId === onlineRoom.activePlayerId
+      ) {
+        skippedTurnKeyRef.current = turnKey;
+        void skipInactiveOnlineTurn({
+          room: latest,
+          players: onlinePlayersRef.current,
+        }).catch(() => {
+          skippedTurnKeyRef.current = '';
+        });
+      }
+    }, 1500);
+
+    return () => window.clearTimeout(grace);
+  }, [isAnimatingMove, isOnlinePlaying, isRolling, localPlayerId, onlineRoom, onlineTurnSecondsLeft]);
 
   const effectivePresetKey =
     isOnlinePlaying && onlineRoom ? onlineRoom.boardPreset : settings.boardPreset;
@@ -357,6 +460,14 @@ export default function App() {
 
   useEffect(() => {
     if (playMode !== 'online' || !onlineRoom || onlineRoom.status !== 'finished') {
+      return;
+    }
+    if (onlineRoom.winnerName === 'Room Closed') {
+      setActiveRoomCode(null);
+      setOnlineRoom(null);
+      setOnlinePlayers([]);
+      setOnlineError('Host closed the room.');
+      setGameState('TITLE_MENU');
       return;
     }
     const mapped = mapOnlinePlayers(onlinePlayers);
@@ -492,6 +603,7 @@ export default function App() {
       soundEngine.unlock();
       const s = customSettings || settings;
       matchEpochRef.current += 1;
+      turnInFlightRef.current = false;
       fateResolveRef.current = null;
       savedMatchKeyRef.current = '';
       setHistorySaved(false);
@@ -523,6 +635,7 @@ export default function App() {
 
   const handleQuitToTitle = useCallback(() => {
     matchEpochRef.current += 1;
+    turnInFlightRef.current = false;
     fateResolveRef.current = null;
     savedMatchKeyRef.current = '';
     setHistorySaved(false);
@@ -535,26 +648,44 @@ export default function App() {
     setCallout(null);
     setWinner(null);
     if (playMode === 'online') {
+      const room = onlineRoomRef.current;
+      if (room && room.status !== 'finished') {
+        void leaveOnlineRoom({
+          room,
+          players: onlinePlayersRef.current,
+          playerId: localPlayerId,
+        });
+      }
       setActiveRoomCode(null);
       setOnlineRoom(null);
       setOnlinePlayers([]);
     }
     setGameState('TITLE_MENU');
     soundEngine.playUiClick();
-  }, [playMode]);
+  }, [localPlayerId, playMode]);
 
   const navigatePortal = useCallback(
     (view: PortalView, roomCode?: string) => {
       soundEngine.unlock();
       soundEngine.playUiClick();
       if (view === 'home') {
-        if (gameStateRef.current !== 'TITLE_MENU') {
+        if (
+          gameStateRef.current !== 'TITLE_MENU' ||
+          (onlineRoomRef.current && onlineRoomRef.current.status !== 'finished')
+        ) {
           handleQuitToTitle();
         }
         setPortalView('home');
         return;
       }
       if (view === 'xox') {
+        if (
+          portalViewRef.current === 'snakes' &&
+          (gameStateRef.current !== 'TITLE_MENU' ||
+            (onlineRoomRef.current && onlineRoomRef.current.status !== 'finished'))
+        ) {
+          handleQuitToTitle();
+        }
         if (roomCode) setXoxInitialCode(roomCode);
         setPortalView('xox');
         return;
@@ -633,6 +764,13 @@ export default function App() {
   };
 
   const handleLeaveOnlineRoom = () => {
+    if (onlineRoom && onlineRoom.status !== 'finished') {
+      void leaveOnlineRoom({
+        room: onlineRoom,
+        players: onlinePlayers,
+        playerId: localPlayerId,
+      });
+    }
     setActiveRoomCode(null);
     setOnlineRoom(null);
     setOnlinePlayers([]);
@@ -661,6 +799,7 @@ export default function App() {
 
   const executeTurn = useCallback(async () => {
     if (
+      turnInFlightRef.current ||
       portalViewRef.current !== 'snakes' ||
       gameStateRef.current !== 'PLAYING' ||
       isRolling ||
@@ -672,24 +811,30 @@ export default function App() {
     }
 
     const currentList = isOnlinePlaying ? mapOnlinePlayers(onlinePlayers) : players;
+    const activeTurnList =
+      isOnlinePlaying && onlineRoom
+        ? currentList.filter((p) => onlineRoom.playerIds.includes(p.config.id))
+        : currentList;
     const currentIdx =
       isOnlinePlaying && onlineRoom
-        ? Math.max(0, currentList.findIndex((p) => p.config.id === onlineRoom.activePlayerId))
+        ? Math.max(0, activeTurnList.findIndex((p) => p.config.id === onlineRoom.activePlayerId))
         : activeIndex;
-    const currentPlayer = currentList[currentIdx];
+    const currentPlayer = activeTurnList[currentIdx];
     if (!currentPlayer) return;
 
     if (isOnlinePlaying && localPlayerId !== currentPlayer.config.id) {
       return;
     }
 
-    if (isOnlinePlaying) {
-      setPlayers(currentList);
-    }
+    turnInFlightRef.current = true;
+    try {
+      if (isOnlinePlaying) {
+        setPlayers(currentList);
+      }
 
-    const epoch = matchEpochRef.current;
-    setIsRolling(true);
-    setStatusMessage(`${currentPlayer.config.name} is rolling...`);
+      const epoch = matchEpochRef.current;
+      setIsRolling(true);
+      setStatusMessage(`${currentPlayer.config.name} is rolling...`);
 
     for (let i = 0; i < 6; i++) {
       setDiceValue(Math.floor(Math.random() * 6) + 1);
@@ -938,13 +1083,10 @@ export default function App() {
       stats: nextStats,
     };
 
-    let updatedAllPlayers: PlayerState[] = [];
-    setPlayers((prev) => {
-      updatedAllPlayers = prev.map((p) =>
-        p.config.id === currentPlayer.config.id ? updatedPlayerObj : p
-      );
-      return updatedAllPlayers;
-    });
+    const updatedAllPlayers = currentList.map((p) =>
+      p.config.id === currentPlayer.config.id ? updatedPlayerObj : p
+    );
+    setPlayers(updatedAllPlayers);
 
     const summaryText = wonMatch
       ? `${currentPlayer.config.name} rolled ${rolled} and reached Square 100!`
@@ -976,45 +1118,49 @@ export default function App() {
     setMoveLog((prev) => [event, ...prev].slice(0, 6));
 
     if (isOnlinePlaying && onlineRoom) {
-      const nextIdx = bonusTurn ? currentIdx : (currentIdx + 1) % currentList.length;
-      const nextId = currentList[nextIdx].config.id;
+      const nextIdx = bonusTurn ? currentIdx : (currentIdx + 1) % activeTurnList.length;
+      const nextId = activeTurnList[nextIdx].config.id;
       const actionId = `${currentPlayer.config.id}-${Date.now()}`;
       localCommittedActionRef.current = actionId;
 
-      await commitOnlineTurn({
-        roomCode: onlineRoom.code,
-        playerId: currentPlayer.config.id,
-        nextActivePlayerId: nextId,
-        turnCount: turnCount + 1,
-        lastRoll: rolled,
-        lastMoveSummary: summaryText,
-        lastActionId: actionId,
-        wonMatch,
-        winnerId: wonMatch ? currentPlayer.config.id : '',
-        winnerName: wonMatch ? currentPlayer.config.name : '',
-        position: finalPos,
-        hasShield,
-        rolls: nextStats.rolls,
-        laddersClimbed: nextStats.laddersClimbed,
-        snakesBitten: nextStats.snakesBitten,
-        sixesRolled: nextStats.sixesRolled,
-      });
+      try {
+        await commitOnlineTurn({
+          roomCode: onlineRoom.code,
+          playerId: currentPlayer.config.id,
+          nextActivePlayerId: nextId,
+          turnCount: turnCount + 1,
+          lastRoll: rolled,
+          lastMoveSummary: summaryText,
+          lastActionId: actionId,
+          wonMatch,
+          winnerId: wonMatch ? currentPlayer.config.id : '',
+          winnerName: wonMatch ? currentPlayer.config.name : '',
+          position: finalPos,
+          hasShield,
+          rolls: nextStats.rolls,
+          laddersClimbed: nextStats.laddersClimbed,
+          snakesBitten: nextStats.snakesBitten,
+          sixesRolled: nextStats.sixesRolled,
+        });
 
-      if (wonMatch) {
-        soundEngine.playVictory();
-        setWinner(updatedPlayerObj);
-        setGameState('GAME_OVER');
-        if (authUser) {
-          const updatedOnlineList = currentList.map((p) =>
-            p.config.id === currentPlayer.config.id ? updatedPlayerObj : p
-          );
-          saveCurrentMatchForUser(authUser, updatedPlayerObj, updatedOnlineList);
+        if (wonMatch) {
+          soundEngine.playVictory();
+          setWinner(updatedPlayerObj);
+          setGameState('GAME_OVER');
+          if (authUser) {
+            saveCurrentMatchForUser(authUser, updatedPlayerObj, updatedAllPlayers);
+          }
+        } else if (bonusTurn) {
+          soundEngine.playSixBonus();
         }
-      } else if (bonusTurn) {
-        soundEngine.playSixBonus();
+        setStatusMessage(summaryText);
+      } catch (err) {
+        setStatusMessage(
+          err instanceof Error ? `Sync retry needed: ${err.message}` : 'Sync failed — try rolling again.'
+        );
+      } finally {
+        setIsAnimatingMove(false);
       }
-      setStatusMessage(summaryText);
-      setIsAnimatingMove(false);
       return;
     }
 
@@ -1038,11 +1184,14 @@ export default function App() {
       return;
     }
 
-    const nextIdx = (currentIdx + 1) % players.length;
+    const nextIdx = (currentIdx + 1) % currentList.length;
     setActiveIndex(nextIdx);
     setTurnCount((t) => t + 1);
-    setStatusMessage(`${players[nextIdx].config.name}'s turn.`);
+    setStatusMessage(`${currentList[nextIdx].config.name}'s turn.`);
     setIsAnimatingMove(false);
+    } finally {
+      turnInFlightRef.current = false;
+    }
   }, [
     activeIndex,
     animateAlongLink,
@@ -1284,7 +1433,7 @@ export default function App() {
       {/* Main Arcade Content Area */}
       <main className="flex-1 w-full px-4 sm:px-6 py-5 sm:py-8">
         {portalView === 'home' ? (
-          <PortalHome onSelectGame={(game, roomCode) => navigatePortal(game, roomCode)} />
+          <PortalHome onSelectGame={(game) => navigatePortal(game)} />
         ) : portalView === 'xox' ? (
           <XoxGame
             localPlayerId={localPlayerId}
@@ -1324,7 +1473,24 @@ export default function App() {
           />
         ) : (
           /* Active Snakes & Ladders Poki Stage */
-          <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-5">
+          <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => navigatePortal('home')}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#F1F6FC] border border-[#D7E3F4] shadow-[0_3px_0_#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Games</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleQuitToTitle}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#F1F6FC] border border-[#D7E3F4] text-xs font-bold text-slate-600 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                Game Setup
+              </button>
+            </div>
             <div className="rounded-3xl bg-white border border-[#D7E3F4] shadow-[0_10px_0_#D7E3F4] p-3 sm:p-5 lg:p-7 flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
               {/* Primary 10x10 Board */}
               <div className="w-full flex items-center justify-center lg:flex-1">
@@ -1354,9 +1520,25 @@ export default function App() {
                       Snakes &amp; Ladders
                       {isOnlinePlaying && onlineRoom ? ` · ${onlineRoom.code}` : ''}
                     </h1>
-                    <p className="text-xs text-slate-500 font-mono tabular-nums">
-                      Turn {turnCount} · {activePreset.name}
-                    </p>
+                    <div className="flex items-center gap-2 mt-0.5">
+                      <p className="text-xs text-slate-500 font-mono tabular-nums">
+                        Turn {turnCount} · {activePreset.name}
+                      </p>
+                      {isOnlinePlaying && onlineRoom?.status === 'playing' && (
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono text-[11px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md border ${
+                            onlineTurnSecondsLeft <= 5
+                              ? 'bg-rose-50 text-rose-600 border-rose-200'
+                              : onlineTurnSecondsLeft <= 10
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : 'bg-[#F1F6FC] text-[#0066FF] border-[#D7E3F4]'
+                          }`}
+                        >
+                          <Clock className="w-3 h-3" />
+                          <span>{onlineTurnSecondsLeft}s</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -1416,18 +1598,42 @@ export default function App() {
                   onRoll={executeTurn}
                 />
 
+                {isOnlinePlaying &&
+                  onlineRoom?.status === 'playing' &&
+                  onlineTurnSecondsLeft === 0 &&
+                  onlineRoom.activePlayerId !== localPlayerId && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void skipInactiveOnlineTurn({
+                          room: onlineRoom,
+                          players: onlinePlayers,
+                        })
+                      }
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      Opponent Timed Out — Skip Turn
+                    </button>
+                  )}
+
                 {/* Player Roster */}
                 <div className="rounded-2xl bg-[#F8FAFC] p-2.5 border border-[#DCE6F5] flex flex-col gap-1.5">
                   {displayPlayers.map((p, idx) => {
-                    const isTurn = idx === effectiveActiveIndex && !winner;
+                    const hasLeft =
+                      isOnlinePlaying &&
+                      onlineRoom &&
+                      !onlineRoom.playerIds.includes(p.config.id);
+                    const isTurn = idx === effectiveActiveIndex && !winner && !hasLeft;
                     const isMe = isOnlinePlaying && localPlayerId === p.config.id;
                     return (
                       <div
                         key={p.config.id}
                         className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition-colors duration-150 ${
-                          isTurn
-                            ? 'bg-white border border-[#93C5FD] shadow-xs'
-                            : 'bg-transparent border border-transparent'
+                          hasLeft
+                            ? 'opacity-50 bg-transparent border border-transparent'
+                            : isTurn
+                              ? 'bg-white border border-[#93C5FD] shadow-xs'
+                              : 'bg-transparent border border-transparent'
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -1454,6 +1660,9 @@ export default function App() {
                               )}
                               {p.config.isBot && (
                                 <span className="text-[11px] text-slate-400">· Bot</span>
+                              )}
+                              {hasLeft && (
+                                <span className="text-[11px] font-semibold text-rose-500">· Left</span>
                               )}
                               {p.hasShield && (
                                 <Shield

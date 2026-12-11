@@ -3,6 +3,7 @@ import { User as FirebaseUser } from 'firebase/auth';
 import {
   Bot,
   Check,
+  Clock,
   Copy,
   Globe,
   History,
@@ -14,11 +15,14 @@ import {
   Volume2,
   VolumeX,
   Zap,
+  ArrowLeft,
 } from 'lucide-react';
 import {
+  claimXoxTimeoutWin,
   commitXoxMove,
   createXoxRoom,
   joinXoxRoom,
+  leaveXoxRoom,
   saveUserMatchHistory,
   subscribeToXoxRoom,
 } from '../services/multiplayer';
@@ -214,7 +218,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
   const [playMode, setPlayMode] = useState<XoxPlayMode>(
     initialOnlineCode ? 'online' : 'bot'
   );
-  const [variant, setVariant] = useState<XoxVariant>('bolt');
+  const [variant, setVariant] = useState<XoxVariant>('classic');
   const [difficulty, setDifficulty] = useState<XoxBotDifficulty>('master');
 
   // Local & Bot state
@@ -240,8 +244,14 @@ export const XoxGame: React.FC<XoxGameProps> = ({
 
   // History persistence state
   const [historySaved, setHistorySaved] = useState(false);
+  const [isSubmittingOnlineMove, setIsSubmittingOnlineMove] = useState(false);
+  const [turnSecondsLeft, setTurnSecondsLeft] = useState(30);
   const savedMatchKeyRef = useRef<string>('');
   const prevBoardStrRef = useRef<string>('.........');
+  const submittingMoveRef = useRef(false);
+  const onlineRoomRef = useRef<XoxRoomDoc | null>(null);
+  onlineRoomRef.current = onlineRoom;
+  const timeoutClaimedForTurnRef = useRef<string>('');
 
   useEffect(() => {
     if (authUser?.displayName && onlineName === 'Guest Player') {
@@ -276,6 +286,18 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     return unsub;
   }, [activeRoomCode]);
 
+  // Ensure leaving/closing browser tab notifies opponent instead of leaving them waiting forever
+  useEffect(() => {
+    const onPageHide = () => {
+      const room = onlineRoomRef.current;
+      if (room && room.status !== 'finished') {
+        void leaveXoxRoom({ room, playerId: localPlayerId });
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [localPlayerId]);
+
   const isOnlineMatch = playMode === 'online' && Boolean(onlineRoom);
   const effectiveVariant = isOnlineMatch && onlineRoom ? onlineRoom.variant : variant;
   const activeBoard = useMemo(
@@ -298,6 +320,74 @@ export const XoxGame: React.FC<XoxGameProps> = ({
   const isFinished = isOnlineMatch
     ? onlineRoom?.status === 'finished'
     : result.winner !== null;
+  const effectiveWinnerSymbol: 'X' | 'O' | 'DRAW' | null = isOnlineMatch && onlineRoom?.status === 'finished'
+    ? (onlineRoom.winnerSymbol || result.winner)
+    : result.winner;
+  const isRoomClosed = Boolean(
+    isOnlineMatch &&
+      onlineRoom?.status === 'finished' &&
+      onlineRoom.winnerSymbol === 'DRAW' &&
+      onlineRoom.winnerName === 'Room Closed'
+  );
+  const isForfeitWin = Boolean(
+    isOnlineMatch &&
+      onlineRoom?.status === 'finished' &&
+      !isRoomClosed &&
+      result.winner === null &&
+      (onlineRoom.winnerSymbol === 'X' || onlineRoom.winnerSymbol === 'O')
+  );
+
+  // 30-second turn timer during active online XOX match so AFK/disconnected players never block forever
+  useEffect(() => {
+    if (!isOnlineMatch || !onlineRoom || onlineRoom.status !== 'playing') {
+      setTurnSecondsLeft(30);
+      return;
+    }
+
+    const elapsedSec = onlineRoom.updatedAtMs
+      ? Math.max(0, Math.min(28, Math.floor((Date.now() - onlineRoom.updatedAtMs) / 1000)))
+      : 0;
+    const deadlineMs = Date.now() + (30 - elapsedSec) * 1000;
+    setTurnSecondsLeft(Math.max(0, 30 - elapsedSec));
+
+    const timer = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((deadlineMs - Date.now()) / 1000));
+      setTurnSecondsLeft(remaining);
+    }, 500);
+
+    return () => window.clearInterval(timer);
+  }, [isOnlineMatch, onlineRoom?.code, onlineRoom?.status, onlineRoom?.turnCount, onlineRoom?.activePlayerId]);
+
+  useEffect(() => {
+    if (
+      !isOnlineMatch ||
+      !onlineRoom ||
+      onlineRoom.status !== 'playing' ||
+      turnSecondsLeft > 0 ||
+      onlineRoom.activePlayerId === localPlayerId
+    ) {
+      return;
+    }
+    const turnKey = `${onlineRoom.code}-${onlineRoom.turnCount}`;
+    if (timeoutClaimedForTurnRef.current === turnKey) return;
+
+    const grace = window.setTimeout(() => {
+      const latest = onlineRoomRef.current;
+      if (
+        latest &&
+        latest.status === 'playing' &&
+        latest.turnCount === onlineRoom.turnCount &&
+        latest.activePlayerId !== localPlayerId
+      ) {
+        timeoutClaimedForTurnRef.current = turnKey;
+        void claimXoxTimeoutWin({ room: latest, winnerPlayerId: localPlayerId }).catch(() => {
+          timeoutClaimedForTurnRef.current = '';
+        });
+      }
+    }, 1500);
+
+    return () => window.clearTimeout(grace);
+  }, [isOnlineMatch, localPlayerId, onlineRoom, turnSecondsLeft]);
 
   const activeTurnSymbol: 'X' | 'O' = isOnlineMatch && onlineRoom
     ? onlineRoom.activePlayerId === onlineRoom.hostId
@@ -325,7 +415,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
   }, [isOnlineMatch, localPlayerId, onlineRoom]);
 
   const canHumanMove = useMemo(() => {
-    if (isFinished || isBotThinking) return false;
+    if (isFinished || isBotThinking || isSubmittingOnlineMove) return false;
     if (playMode === 'online') {
       return Boolean(
         onlineRoom &&
@@ -337,14 +427,14 @@ export const XoxGame: React.FC<XoxGameProps> = ({
       return turn === 'X';
     }
     return true;
-  }, [isBotThinking, isFinished, localPlayerId, onlineRoom, playMode, turn]);
+  }, [isBotThinking, isFinished, isSubmittingOnlineMove, localPlayerId, onlineRoom, playMode, turn]);
 
   const saveCurrentXoxMatch = useCallback(
     async (user: FirebaseUser) => {
-      if (!result.winner) return;
+      if (!effectiveWinnerSymbol || isRoomClosed) return;
       const roomCode = isOnlineMatch && onlineRoom ? onlineRoom.code : '';
       const totalMoves = isOnlineMatch && onlineRoom ? onlineRoom.turnCount - 1 : moveCount;
-      const key = `xox-${effectiveVariant}-${result.winner}-${totalMoves}-${roomCode}`;
+      const key = `xox-${effectiveVariant}-${effectiveWinnerSymbol}-${totalMoves}-${roomCode}`;
       if (savedMatchKeyRef.current === key) return;
       savedMatchKeyRef.current = key;
 
@@ -352,19 +442,21 @@ export const XoxGame: React.FC<XoxGameProps> = ({
       let winnerName = 'Draw';
 
       if (isOnlineMatch && onlineRoom) {
-        if (result.winner === 'DRAW') {
+        if (effectiveWinnerSymbol === 'DRAW') {
           outcome = 'loss';
           winnerName = 'Draw';
         } else {
-          const didWin = myOnlineSymbol === result.winner;
+          const didWin = myOnlineSymbol === effectiveWinnerSymbol;
           outcome = didWin ? 'win' : 'loss';
-          winnerName = onlineRoom.winnerName || (result.winner === 'X' ? onlineRoom.hostName : onlineRoom.guestName);
+          winnerName =
+            onlineRoom.winnerName ||
+            (effectiveWinnerSymbol === 'X' ? onlineRoom.hostName : onlineRoom.guestName);
         }
       } else {
-        if (result.winner === 'X') {
+        if (effectiveWinnerSymbol === 'X') {
           outcome = 'win';
           winnerName = playMode === 'bot' ? 'You (X)' : 'Player X';
-        } else if (result.winner === 'O') {
+        } else if (effectiveWinnerSymbol === 'O') {
           outcome = 'loss';
           winnerName = playMode === 'bot' ? 'Reclan Bot' : 'Player O';
         } else {
@@ -391,15 +483,15 @@ export const XoxGame: React.FC<XoxGameProps> = ({
         // ignore non-fatal save errors
       }
     },
-    [effectiveVariant, isOnlineMatch, moveCount, myOnlineSymbol, onlineRoom, playMode, result.winner]
+    [effectiveVariant, effectiveWinnerSymbol, isOnlineMatch, isRoomClosed, moveCount, myOnlineSymbol, onlineRoom, playMode]
   );
 
   // Auto-save XOX match result if signed in
   useEffect(() => {
-    if (result.winner && authUser && result.winner !== 'DRAW') {
+    if (effectiveWinnerSymbol && authUser && effectiveWinnerSymbol !== 'DRAW') {
       saveCurrentXoxMatch(authUser);
     }
-  }, [authUser, result.winner, saveCurrentXoxMatch]);
+  }, [authUser, effectiveWinnerSymbol, saveCurrentXoxMatch]);
 
   const resetLocalMatch = useCallback(
     (alternateStarter = true) => {
@@ -424,6 +516,11 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     soundEngine.unlock();
 
     if (isOnlineMatch && onlineRoom) {
+      if (submittingMoveRef.current) return;
+      submittingMoveRef.current = true;
+      setIsSubmittingOnlineMove(true);
+      setOnlineError(null);
+
       const symbol = myOnlineSymbol || 'X';
       const { nextBoard, nextXQueue, nextOQueue } = applyMoveState(
         activeBoard,
@@ -454,18 +551,27 @@ export const XoxGame: React.FC<XoxGameProps> = ({
         soundEngine.playXoxPlace(symbol);
       }
 
+      const prevSnap = prevBoardStrRef.current;
       prevBoardStrRef.current = boardArrayToString(nextBoard);
-      await commitXoxMove({
-        roomCode: onlineRoom.code,
-        board: boardArrayToString(nextBoard),
-        xQueue: nextXQueue.join(''),
-        oQueue: nextOQueue.join(''),
-        activePlayerId: nextPlayerId,
-        turnCount: onlineRoom.turnCount + 1,
-        status: outcome.winner ? 'finished' : 'playing',
-        winnerSymbol,
-        winnerName,
-      });
+      try {
+        await commitXoxMove({
+          roomCode: onlineRoom.code,
+          board: boardArrayToString(nextBoard),
+          xQueue: nextXQueue.join(''),
+          oQueue: nextOQueue.join(''),
+          activePlayerId: nextPlayerId,
+          turnCount: onlineRoom.turnCount + 1,
+          status: outcome.winner ? 'finished' : 'playing',
+          winnerSymbol,
+          winnerName,
+        });
+      } catch (err) {
+        prevBoardStrRef.current = prevSnap;
+        setOnlineError(err instanceof Error ? err.message : 'Could not sync move.');
+      } finally {
+        submittingMoveRef.current = false;
+        setIsSubmittingOnlineMove(false);
+      }
       return;
     }
 
@@ -545,14 +651,14 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     };
   }, [board, difficulty, oQueue, playMode, result.winner, turn, variant, xQueue]);
 
-  const handleCreateXoxRoom = async () => {
+  const handleCreateXoxRoom = async (forcedVariant?: XoxVariant) => {
     soundEngine.unlock();
     setOnlineBusy(true);
     setOnlineError(null);
     setHistorySaved(false);
     savedMatchKeyRef.current = '';
     try {
-      const code = await createXoxRoom(localPlayerId, variant, onlineName);
+      const code = await createXoxRoom(localPlayerId, forcedVariant || variant, onlineName);
       prevBoardStrRef.current = '.........';
       setActiveRoomCode(code);
     } catch (err) {
@@ -581,10 +687,23 @@ export const XoxGame: React.FC<XoxGameProps> = ({
 
   const handleLeaveXoxRoom = () => {
     soundEngine.playUiClick();
+    if (onlineRoom && onlineRoom.status !== 'finished') {
+      void leaveXoxRoom({ room: onlineRoom, playerId: localPlayerId });
+    }
     setActiveRoomCode(null);
     setOnlineRoom(null);
     setOnlineError(null);
     setHistorySaved(false);
+  };
+
+  const handleBackToGames = () => {
+    soundEngine.playUiClick();
+    if (onlineRoom && onlineRoom.status !== 'finished') {
+      void leaveXoxRoom({ room: onlineRoom, playerId: localPlayerId });
+    }
+    setActiveRoomCode(null);
+    setOnlineRoom(null);
+    onBackToPortal();
   };
 
   const copyInviteLink = async () => {
@@ -606,6 +725,10 @@ export const XoxGame: React.FC<XoxGameProps> = ({
         return 'Waiting for opponent to join room...';
       }
       if (onlineRoom.status === 'finished') {
+        if (isRoomClosed) return 'Host closed the room.';
+        if (isForfeitWin) {
+          return `${onlineRoom.winnerName} Wins (Opponent Left / Timed Out)!`;
+        }
         if (onlineRoom.winnerSymbol === 'DRAW') return "It's a Draw!";
         return `${onlineRoom.winnerName || onlineRoom.winnerSymbol} Wins!`;
       }
@@ -629,7 +752,9 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     return turn === 'X' ? 'Player X Turn' : 'Player O Turn';
   }, [
     isBotThinking,
+    isForfeitWin,
     isOnlineMatch,
+    isRoomClosed,
     localPlayerId,
     myOnlineSymbol,
     onlineRoom,
@@ -648,6 +773,14 @@ export const XoxGame: React.FC<XoxGameProps> = ({
           {/* Left: XOX Mode & Rules Setup */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             <div>
+              <button
+                type="button"
+                onClick={handleBackToGames}
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 mb-3 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Games</span>
+              </button>
               <h1
                 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"
                 style={{ fontFamily: 'var(--font-display)' }}
@@ -702,33 +835,8 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    soundEngine.playUiClick();
-                    setVariant('bolt');
-                    setBoard(Array(9).fill(''));
-                    setXQueue([]);
-                    setOQueue([]);
-                    setTurn('X');
-                    setMoveCount(0);
-                  }}
-                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    variant === 'bolt'
-                      ? 'bg-amber-50 border-amber-400 text-amber-800 shadow-[0_3px_0_#FCD34D]'
-                      : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5 text-amber-500" />
-                  <span>Bolt (Infinite)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playUiClick();
                     setVariant('classic');
-                    setBoard(Array(9).fill(''));
-                    setXQueue([]);
-                    setOQueue([]);
-                    setTurn('X');
-                    setMoveCount(0);
+                    resetLocalMatch(false);
                   }}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                     variant === 'classic'
@@ -738,6 +846,21 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                 >
                   <Sparkles className="w-3.5 h-3.5 text-blue-500" />
                   <span>Classic 3×3</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVariant('bolt');
+                    resetLocalMatch(false);
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    variant === 'bolt'
+                      ? 'bg-amber-50 border-amber-400 text-amber-800 shadow-[0_3px_0_#FCD34D]'
+                      : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Bolt (Infinite)</span>
                 </button>
               </div>
             )}
@@ -870,7 +993,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
 
                     <button
                       type="button"
-                      onClick={handleCreateXoxRoom}
+                      onClick={() => handleCreateXoxRoom()}
                       disabled={onlineBusy}
                       className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-extrabold text-sm shadow-[0_4px_0_#0044AA] active:translate-y-0.5 transition-all cursor-pointer"
                     >
@@ -941,12 +1064,37 @@ export const XoxGame: React.FC<XoxGameProps> = ({
               ) : isFinished ? (
                 <button
                   type="button"
-                  onClick={handleCreateXoxRoom}
+                  onClick={() => handleCreateXoxRoom(effectiveVariant)}
                   className="shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
                   <span>New Room</span>
                 </button>
+              ) : onlineRoom?.status === 'playing' ? (
+                turnSecondsLeft === 0 && onlineRoom.activePlayerId !== localPlayerId ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void claimXoxTimeoutWin({ room: onlineRoom, winnerPlayerId: localPlayerId })
+                    }
+                    className="shrink-0 min-h-[34px] px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    Claim Win
+                  </button>
+                ) : (
+                  <span
+                    className={`shrink-0 inline-flex items-center gap-1 font-mono text-xs font-extrabold tabular-nums px-2.5 py-1 rounded-lg border ${
+                      turnSecondsLeft <= 5
+                        ? 'bg-rose-50 text-rose-600 border-rose-200'
+                        : turnSecondsLeft <= 10
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-white text-slate-600 border-[#D7E3F4]'
+                    }`}
+                  >
+                    <Clock className="w-3 h-3" />
+                    <span>{turnSecondsLeft}s</span>
+                  </span>
+                )
               ) : null}
             </div>
 
@@ -1028,7 +1176,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
             </div>
 
             {/* Optional Save Win/Loss Action on Finish */}
-            {isFinished && result.winner && result.winner !== 'DRAW' && (
+            {isFinished && effectiveWinnerSymbol && effectiveWinnerSymbol !== 'DRAW' && (
               <div className="w-full max-w-[400px] text-center">
                 {authUser ? (
                   <p className="text-xs font-semibold text-emerald-600">
@@ -1084,10 +1232,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => {
-              soundEngine.playUiClick();
-              onBackToPortal();
-            }}
+            onClick={handleBackToGames}
             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-bold cursor-pointer"
           >
             All Games
