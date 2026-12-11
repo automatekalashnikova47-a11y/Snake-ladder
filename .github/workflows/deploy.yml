@@ -28,6 +28,11 @@ jobs:
         run: npm install --legacy-peer-deps
       - name: Build
         run: npm run build
+      - name: Upload dist ZIP for InfinityFree
+        uses: actions/upload-artifact@v4
+        with:
+          name: infinityfree-dist
+          path: ./dist
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
