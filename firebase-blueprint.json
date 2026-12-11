@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Online Multiplayer Room",
+      "description": "Shared room state for an online Serpent & Rung Snakes and Ladders match.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"]
+        },
+        "boardPreset": {
+          "type": "string",
+          "enum": ["classic", "wild"]
+        },
+        "finishRule": {
+          "type": "string",
+          "enum": ["exact", "bounce", "any"]
+        },
+        "bonusOnSix": {
+          "type": "boolean"
+        },
+        "specialTiles": {
+          "type": "boolean"
+        },
+        "maxPlayers": {
+          "type": "integer"
+        },
+        "playerUids": {
+          "type": "array"
+        },
+        "activePlayerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "turnCount": {
+          "type": "integer"
+        },
+        "lastRoll": {
+          "type": "integer"
+        },
+        "lastMoveSummary": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "lastActionId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "winnerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "status",
+        "boardPreset",
+        "finishRule",
+        "bonusOnSix",
+        "specialTiles",
+        "maxPlayers",
+        "playerUids",
+        "activePlayerUid",
+        "turnCount",
+        "lastRoll",
+        "lastMoveSummary",
+        "lastActionId",
+        "winnerUid",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "Online Room Player",
+      "description": "Per-player state, board square position, shield status, and reaction inside an online room.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "seatIndex": {
+          "type": "integer"
+        },
+        "paletteId": {
+          "type": "string",
+          "enum": ["crimson", "cobalt", "emerald", "amber"]
+        },
+        "position": {
+          "type": "integer"
+        },
+        "hasShield": {
+          "type": "boolean"
+        },
+        "rolls": {
+          "type": "integer"
+        },
+        "laddersClimbed": {
+          "type": "integer"
+        },
+        "snakesBitten": {
+          "type": "integer"
+        },
+        "sixesRolled": {
+          "type": "integer"
+        },
+        "lastEmote": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "lastEmoteAt": {
+          "type": "integer"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "seatIndex",
+        "paletteId",
+        "position",
+        "hasShield",
+        "rolls",
+        "laddersClimbed",
+        "snakesBitten",
+        "sixesRolled",
+        "lastEmote",
+        "lastEmoteAt",
+        "joinedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Online multiplayer game rooms keyed by 6-character uppercase room code."
+    },
+    "/rooms/{roomId}/players/{playerUid}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Connected players inside an online multiplayer room, keyed by Firebase Auth UID."
+    }
+  }
+}

@@ -1,13 +1,19 @@
 export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
+export type PlayMode = 'local' | 'online';
+
 export type BoardPreset = 'classic' | 'wild';
 
 export type FinishRule = 'exact' | 'bounce' | 'any';
 
 export type TokenShape = 'crown' | 'compass' | 'owl' | 'stag';
 
+export type SpecialTileType = 'gust' | 'shield' | 'fate';
+
+export type EmoteType = 'nice' | 'lucky' | 'whoa' | 'oops';
+
 export interface PlayerPalette {
-  id: string;
+  id: 'crimson' | 'cobalt' | 'emerald' | 'amber';
   label: string;
   fill: string;
   rim: string;
@@ -33,7 +39,10 @@ export interface PlayerStats {
 export interface PlayerState {
   config: PlayerConfig;
   position: number; // 1..100
+  hasShield: boolean;
   stats: PlayerStats;
+  lastEmote?: EmoteType | '';
+  lastEmoteAt?: number;
 }
 
 export interface BoardLink {
@@ -49,6 +58,7 @@ export interface GameSettings {
   boardPreset: BoardPreset;
   finishRule: FinishRule;
   bonusOnSix: boolean;
+  specialTiles: boolean;
   playerCount: number;
   players: PlayerConfig[];
 }
@@ -66,10 +76,59 @@ export interface MoveEvent {
   bounced?: boolean;
   stayPut?: boolean;
   bonusTurn?: boolean;
+  specialOutcome?: string;
+}
+
+export interface BoardCallout {
+  id: string;
+  tile: number;
+  text: string;
+  tone: 'ladder' | 'snake' | 'shield' | 'gust' | 'fate';
+}
+
+export interface FateChoicePrompt {
+  playerId: string;
+  playerName: string;
+  tile: number;
+  alreadyShielded: boolean;
 }
 
 export interface LocalRecords {
   gamesPlayed: number;
   winsByPlayer: Record<string, number>;
   bestTurns: number | null;
+}
+
+export interface OnlineRoomDoc {
+  code: string;
+  hostUid: string;
+  status: 'waiting' | 'playing' | 'finished';
+  boardPreset: BoardPreset;
+  finishRule: FinishRule;
+  bonusOnSix: boolean;
+  specialTiles: boolean;
+  maxPlayers: number;
+  playerUids: string[];
+  activePlayerUid: string;
+  turnCount: number;
+  lastRoll: number;
+  lastMoveSummary: string;
+  lastActionId: string;
+  winnerUid: string;
+  winnerName: string;
+}
+
+export interface OnlineRoomPlayerDoc {
+  uid: string;
+  displayName: string;
+  seatIndex: number;
+  paletteId: 'crimson' | 'cobalt' | 'emerald' | 'amber';
+  position: number;
+  hasShield: boolean;
+  rolls: number;
+  laddersClimbed: number;
+  snakesBitten: number;
+  sixesRolled: number;
+  lastEmote: string;
+  lastEmoteAt: number;
 }

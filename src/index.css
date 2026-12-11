@@ -45,6 +45,43 @@
   }
 }
 
+@keyframes board-shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes callout-pop {
+  0% {
+    transform: translate(-50%, -40%) scale(0.8);
+    opacity: 0;
+  }
+  20% {
+    transform: translate(-50%, -105%) scale(1.04);
+    opacity: 1;
+  }
+  80% {
+    transform: translate(-50%, -125%) scale(1);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -145%) scale(0.95);
+    opacity: 0;
+  }
+}
+
 @keyframes confetti-fall {
   0% {
     transform: translateY(-12px) rotate(0deg);
@@ -64,9 +101,19 @@
   animation: pawn-hop 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.animate-board-shake {
+  animation: board-shake 260ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.animate-callout-pop {
+  animation: callout-pop 1400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-dice-tumble,
-  .animate-pawn-hop {
+  .animate-pawn-hop,
+  .animate-board-shake,
+  .animate-callout-pop {
     animation: none !important;
   }
 }

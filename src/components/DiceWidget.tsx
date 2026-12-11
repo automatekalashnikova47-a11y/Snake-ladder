@@ -1,4 +1,5 @@
 import React from 'react';
+import { soundEngine } from '../utils/sound';
 
 interface DiceWidgetProps {
   value: number;
@@ -6,7 +7,6 @@ interface DiceWidgetProps {
   canRoll: boolean;
   statusText: string;
   onRoll: () => void;
-  accentColor?: string;
 }
 
 const PIP_POSITIONS: Record<number, Array<[number, number]>> = {
@@ -52,13 +52,18 @@ export const DiceWidget: React.FC<DiceWidgetProps> = ({
 }) => {
   const pips = PIP_POSITIONS[value] || PIP_POSITIONS[1];
 
+  const handlePress = () => {
+    // Synchronously unlock Web Audio on mobile Safari inside direct click gesture
+    soundEngine.unlock();
+    onRoll();
+  };
+
   return (
     <div className="flex flex-col items-center gap-3.5 rounded-xl bg-[#241913]/95 p-4 ring-1 ring-amber-200/12">
       <div className="flex items-center justify-between w-full gap-4">
-        {/* Tactile Ivory Die */}
         <button
           type="button"
-          onClick={onRoll}
+          onClick={handlePress}
           disabled={!canRoll}
           aria-label={`Roll dice, current value ${value}`}
           className={`relative shrink-0 w-18 h-18 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 transition-transform duration-150 ${
@@ -104,12 +109,11 @@ export const DiceWidget: React.FC<DiceWidgetProps> = ({
           </svg>
         </button>
 
-        {/* Roll CTA & Turn Prompt */}
         <div className="flex flex-col flex-1 min-w-0 gap-2">
           <p className="text-xs text-[#D6C5B3] leading-snug">{statusText}</p>
           <button
             type="button"
-            onClick={onRoll}
+            onClick={handlePress}
             disabled={!canRoll}
             className={`w-full min-h-[44px] px-4 py-2.5 rounded-lg font-semibold text-sm tracking-tight whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
               canRoll
@@ -123,7 +127,7 @@ export const DiceWidget: React.FC<DiceWidgetProps> = ({
       </div>
 
       <div className="w-full flex items-center justify-between text-[11px] text-[#A89684] pt-1 border-t border-amber-100/8">
-        <span>Press Space to roll</span>
+        <span>Tap die or press Space</span>
         <span className="font-mono tabular-nums text-[#E5D7C6]">Last: {value}</span>
       </div>
     </div>

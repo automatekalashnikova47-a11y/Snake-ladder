@@ -1,6 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { buildSnakeCurve, getGridRenderTiles, getTileCoords } from '../data/boards';
-import { BoardLink, PlayerState } from '../types/game';
+import { Shield, Sparkles, Wind } from 'lucide-react';
+import {
+  buildSnakeCurve,
+  EMOTE_LABELS,
+  getGridRenderTiles,
+  getTileCoords,
+  SPECIAL_TILES,
+} from '../data/boards';
+import { BoardCallout, BoardLink, EmoteType, PlayerState } from '../types/game';
 import { TokenIcon } from './TokenIcon';
 
 interface GameBoardProps {
@@ -10,13 +17,16 @@ interface GameBoardProps {
   activeLinkId?: string | null;
   hoppingPlayerId?: string | null;
   overrideCoords?: Record<string, { xPct: number; yPct: number }>;
+  specialTilesEnabled?: boolean;
+  callout?: BoardCallout | null;
+  boardShake?: boolean;
   interactive?: boolean;
 }
 
 const SNAKE_PALETTES = [
-  { body: '#15803D', belly: '#86EFAC', scale: '#14532D', eye: '#FEF08A' }, // Forest Jade
-  { body: '#B45309', belly: '#FDE68A', scale: '#78350F', eye: '#FEF3C7' }, // Ochre Amber
-  { body: '#4338CA', belly: '#A5B4FC', scale: '#312E81', eye: '#E0E7FF' }, // Royal Indigo
+  { body: '#15803D', belly: '#86EFAC', scale: '#14532D', eye: '#FEF08A' },
+  { body: '#B45309', belly: '#FDE68A', scale: '#78350F', eye: '#FEF3C7' },
+  { body: '#4338CA', belly: '#A5B4FC', scale: '#312E81', eye: '#E0E7FF' },
 ];
 
 const LADDER_PALETTES = [
@@ -31,9 +41,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   activeLinkId,
   hoppingPlayerId,
   overrideCoords = {},
+  specialTilesEnabled = false,
+  callout = null,
+  boardShake = false,
   interactive = true,
 }) => {
-  const [hoveredTile, setHoveredTile] = useState<number | null>(null);
+  const [inspectedTile, setInspectedTile] = useState<number | null>(null);
 
   const renderTiles = useMemo(() => getGridRenderTiles(), []);
 
@@ -43,14 +56,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     return map;
   }, [links]);
 
-  const hoveredLink = useMemo(() => {
-    if (!hoveredTile) return null;
-    return linkByFromTile.get(hoveredTile) || null;
-  }, [hoveredTile, linkByFromTile]);
+  const inspectedLink = useMemo(() => {
+    if (!inspectedTile) return null;
+    return linkByFromTile.get(inspectedTile) || null;
+  }, [inspectedTile, linkByFromTile]);
 
-  const focusedLinkId = activeLinkId || hoveredLink?.id || null;
+  const focusedLinkId = activeLinkId || inspectedLink?.id || null;
 
-  // Group stationary players by tile so multiple pawns on the same tile offset neatly
   const tileOccupants = useMemo(() => {
     const map = new Map<number, string[]>();
     players.forEach((p) => {
@@ -81,8 +93,24 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const ladders = useMemo(() => links.filter((l) => l.type === 'ladder'), [links]);
   const snakes = useMemo(() => links.filter((l) => l.type === 'snake'), [links]);
 
+  const calloutCoords = callout ? getTileCoords(callout.tile) : null;
+  const nowMs = Date.now();
+
   return (
-    <div className="relative w-full aspect-square select-none rounded-2xl bg-[#2A1D15] p-2 sm:p-3 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.75)] ring-1 ring-amber-200/15">
+    <div
+      className={`relative w-full aspect-square select-none rounded-2xl bg-[#2A1D15] p-2 sm:p-3 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.75)] ring-1 ring-amber-200/15 ${
+        boardShake ? 'animate-board-shake' : ''
+      }`}
+    >
+      {/* Inspected Snake / Ladder Route Readout */}
+      {inspectedLink && (
+        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-[#1A110C]/95 ring-1 ring-amber-300/40 text-xs font-mono tabular-nums text-[#FAF3EA] shadow-lg pointer-events-none whitespace-nowrap">
+          {inspectedLink.type === 'ladder' ? 'Ladder' : 'Serpent'} {inspectedLink.from} →{' '}
+          {inspectedLink.to} ({inspectedLink.to > inspectedLink.from ? '+' : ''}
+          {inspectedLink.to - inspectedLink.from})
+        </div>
+      )}
+
       {/* Inner brass hairline frame */}
       <div className="relative w-full h-full rounded-xl overflow-hidden ring-2 ring-[#926C3D]/60 bg-[#EFE4D4]">
         {/* 10x10 Tile Grid */}
@@ -91,27 +119,35 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             const coords = getTileCoords(tile);
             const isDarkSquare = (coords.rowFromTop + coords.col) % 2 === 1;
             const linkFromHere = linkByFromTile.get(tile);
-            const isHighlightedTarget = hoveredLink?.to === tile || hoveredLink?.from === tile;
+            const specialType = specialTilesEnabled ? SPECIAL_TILES[tile] : undefined;
+            const isHighlightedTarget =
+              inspectedLink?.to === tile || inspectedLink?.from === tile;
             const isStart = tile === 1;
             const isFinish = tile === 100;
 
             let bgClass = isDarkSquare ? 'bg-[#E2D1BA]' : 'bg-[#F6EDE0]';
             if (isStart) bgClass = 'bg-[#E7EED8]';
             if (isFinish) bgClass = 'bg-[#FCE8A6]';
+            if (specialType === 'gust') bgClass = 'bg-[#DDF0EC]';
+            if (specialType === 'shield') bgClass = 'bg-[#F7E8CC]';
+            if (specialType === 'fate') bgClass = 'bg-[#EAE2F3]';
 
-            // Directional chevron on row boundaries (10->11, 20->21, etc.)
             const isRowEnd = tile % 10 === 0 && tile < 100;
 
             return (
               <div
                 key={tile}
-                onMouseEnter={interactive && linkFromHere ? () => setHoveredTile(tile) : undefined}
-                onMouseLeave={interactive && linkFromHere ? () => setHoveredTile(null) : undefined}
+                onMouseEnter={interactive && linkFromHere ? () => setInspectedTile(tile) : undefined}
+                onMouseLeave={interactive && linkFromHere ? () => setInspectedTile(null) : undefined}
+                onClick={
+                  interactive && linkFromHere
+                    ? () => setInspectedTile((prev) => (prev === tile ? null : tile))
+                    : undefined
+                }
                 className={`relative border-[0.5px] border-[#8B7355]/25 ${bgClass} transition-colors duration-150 ${
-                  linkFromHere && interactive ? 'cursor-help' : ''
+                  linkFromHere && interactive ? 'cursor-pointer' : ''
                 }`}
               >
-                {/* Tile Number */}
                 <span
                   className={`absolute top-0.5 left-1 sm:top-1 sm:left-1.5 font-mono text-[9px] sm:text-[11px] leading-none font-bold tabular-nums ${
                     isFinish
@@ -126,7 +162,26 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   {tile}
                 </span>
 
-                {/* Start / Finish subtle markings */}
+                {/* Special Interactive Tile Icons */}
+                {specialType === 'gust' && (
+                  <Wind
+                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-700/75 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                )}
+                {specialType === 'shield' && (
+                  <Shield
+                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-700/80 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                )}
+                {specialType === 'fate' && (
+                  <Sparkles
+                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-violet-700/75 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                )}
+
                 {isStart && (
                   <span className="absolute bottom-0.5 right-1 font-sans text-[7px] sm:text-[9px] font-bold tracking-wider text-emerald-800/80 uppercase">
                     Start
@@ -143,8 +198,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   </svg>
                 )}
 
-                {/* Row Turn Arrow Hint */}
-                {isRowEnd && (
+                {isRowEnd && !specialType && (
                   <span
                     className="absolute bottom-0.5 right-0.5 sm:bottom-1 sm:right-1 text-[8px] sm:text-[10px] leading-none text-[#7A6048]/45 font-bold pointer-events-none"
                     aria-hidden="true"
@@ -153,11 +207,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   </span>
                 )}
 
-                {/* Link hover target ring */}
                 {isHighlightedTarget && (
                   <div
                     className={`absolute inset-0 ring-2 ring-inset pointer-events-none ${
-                      hoveredLink?.type === 'ladder' ? 'ring-emerald-600 bg-emerald-400/15' : 'ring-rose-600 bg-rose-400/15'
+                      inspectedLink?.type === 'ladder'
+                        ? 'ring-emerald-600 bg-emerald-400/15'
+                        : 'ring-rose-600 bg-rose-400/15'
                     }`}
                   />
                 )}
@@ -190,11 +245,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             const len = Math.hypot(dx, dy) || 1;
             const ux = dx / len;
             const uy = dy / len;
-            // Perpendicular offset for the two side rails
             const px = (-dy / len) * 14;
             const py = (dx / len) * 14;
 
-            // Trim ladder slightly from exact tile centers for cleaner readability
             const trim = 14;
             const sx = start.xSvg + ux * trim;
             const sy = start.ySvg + uy * trim;
@@ -227,7 +280,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 opacity={isDimmed ? 0.35 : 0.96}
                 style={{ transition: 'opacity 180ms ease' }}
               >
-                {/* Rungs */}
                 {rungs.map((r, idx) => (
                   <g key={idx}>
                     <line
@@ -251,7 +303,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     />
                   </g>
                 ))}
-                {/* Left Rail */}
                 <line
                   x1={sx - px}
                   y1={sy - py}
@@ -270,7 +321,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   strokeWidth="2.5"
                   strokeLinecap="round"
                 />
-                {/* Right Rail */}
                 <line
                   x1={sx + px}
                   y1={sy + py}
@@ -300,7 +350,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             const isFocused = focusedLinkId === snake.id;
             const isDimmed = focusedLinkId !== null && !isFocused;
 
-            // Sample tapered tail tip
             const tailNear = curve.samplePoint(0.92);
             const tailEnd = curve.end;
 
@@ -311,7 +360,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 opacity={isDimmed ? 0.32 : 0.96}
                 style={{ transition: 'opacity 180ms ease' }}
               >
-                {/* Outer body outline */}
                 <path
                   d={curve.pathD}
                   fill="none"
@@ -319,7 +367,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   strokeWidth="17"
                   strokeLinecap="round"
                 />
-                {/* Main serpent body */}
                 <path
                   d={curve.pathD}
                   fill="none"
@@ -327,7 +374,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   strokeWidth="12.5"
                   strokeLinecap="round"
                 />
-                {/* Patterned dorsal stripe */}
                 <path
                   d={curve.pathD}
                   fill="none"
@@ -337,7 +383,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   strokeLinecap="round"
                   opacity="0.72"
                 />
-                {/* Tapered tail tip */}
                 <line
                   x1={tailNear.x}
                   y1={tailNear.y}
@@ -347,10 +392,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   strokeWidth="6"
                   strokeLinecap="round"
                 />
-
-                {/* Sculpted Serpent Head */}
                 <g transform={`translate(${curve.start.xSvg}, ${curve.start.ySvg}) rotate(${curve.headAngleDeg})`}>
-                  {/* Tiny forked tongue */}
                   <path
                     d="M 13 0 L 21 0 M 19 0 L 23 -3 M 19 0 L 23 3"
                     stroke="#DC2626"
@@ -358,7 +400,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     strokeLinecap="round"
                     fill="none"
                   />
-                  {/* Head silhouette */}
                   <ellipse
                     cx="1"
                     cy="0"
@@ -368,7 +409,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     stroke={palette.scale}
                     strokeWidth="2.4"
                   />
-                  {/* Eyes */}
                   <circle cx="4" cy="-4.5" r="2.6" fill={palette.eye} />
                   <circle cx="4" cy="4.5" r="2.6" fill={palette.eye} />
                   <circle cx="4.8" cy="-4.5" r="1.2" fill="#111827" />
@@ -384,11 +424,18 @@ export const GameBoard: React.FC<GameBoardProps> = ({
           {players.map((player) => {
             const override = overrideCoords[player.config.id];
             const coords = getTileCoords(player.position);
-            const offset = override ? { dx: 0, dy: 0, scale: 1.08 } : getPawnOffset(player.config.id, player.position);
+            const offset = override
+              ? { dx: 0, dy: 0, scale: 1.08 }
+              : getPawnOffset(player.config.id, player.position);
             const xPct = (override ? override.xPct : coords.xPct) + offset.dx;
             const yPct = (override ? override.yPct : coords.yPct) + offset.dy;
             const isActive = activePlayerId === player.config.id;
             const isHopping = hoppingPlayerId === player.config.id;
+
+            const showEmote =
+              player.lastEmote &&
+              player.lastEmoteAt &&
+              nowMs - player.lastEmoteAt < 2600;
 
             return (
               <div
@@ -419,9 +466,46 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   size={40}
                   className="w-full h-full drop-shadow-[0_4px_6px_rgba(0,0,0,0.45)]"
                 />
+                {player.hasShield && (
+                  <span
+                    title="Serpent Shield Active"
+                    className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-[#1A110B] flex items-center justify-center shadow ring-1 ring-[#1A110B]"
+                  >
+                    <Shield className="w-2.5 h-2.5 fill-current" />
+                  </span>
+                )}
+                {showEmote && (
+                  <span className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#1A110C] text-amber-200 ring-1 ring-amber-300/50 text-[10px] font-bold whitespace-nowrap shadow-md">
+                    {EMOTE_LABELS[player.lastEmote as EmoteType] || player.lastEmote}
+                  </span>
+                )}
               </div>
             );
           })}
+
+          {/* Floating Event Callout */}
+          {callout && calloutCoords && (
+            <div
+              key={callout.id}
+              style={{
+                left: `${calloutCoords.xPct}%`,
+                top: `${calloutCoords.yPct}%`,
+              }}
+              className={`animate-callout-pop absolute z-40 px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap shadow-lg ring-1 ${
+                callout.tone === 'ladder'
+                  ? 'bg-emerald-950/95 text-emerald-200 ring-emerald-400/60'
+                  : callout.tone === 'snake'
+                    ? 'bg-rose-950/95 text-rose-200 ring-rose-400/60'
+                    : callout.tone === 'shield'
+                      ? 'bg-amber-950/95 text-amber-200 ring-amber-400/60'
+                      : callout.tone === 'gust'
+                        ? 'bg-teal-950/95 text-teal-200 ring-teal-400/60'
+                        : 'bg-violet-950/95 text-violet-200 ring-violet-400/60'
+              }`}
+            >
+              {callout.text}
+            </div>
+          )}
         </div>
       </div>
     </div>
