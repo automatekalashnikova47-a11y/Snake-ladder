@@ -22,6 +22,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -40,50 +44,50 @@ service cloud.firestore {
 
     function isValidRoom(data, roomId) {
       return data.keys().hasAll([
-          'code', 'hostUid', 'status', 'boardPreset', 'finishRule',
-          'bonusOnSix', 'specialTiles', 'maxPlayers', 'playerUids',
-          'activePlayerUid', 'turnCount', 'lastRoll', 'lastMoveSummary',
-          'lastActionId', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'
+          'code', 'hostId', 'status', 'boardPreset', 'finishRule',
+          'bonusOnSix', 'specialTiles', 'maxPlayers', 'playerIds',
+          'activePlayerId', 'turnCount', 'lastRoll', 'lastMoveSummary',
+          'lastActionId', 'winnerId', 'winnerName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'code', 'hostUid', 'status', 'boardPreset', 'finishRule',
-          'bonusOnSix', 'specialTiles', 'maxPlayers', 'playerUids',
-          'activePlayerUid', 'turnCount', 'lastRoll', 'lastMoveSummary',
-          'lastActionId', 'winnerUid', 'winnerName', 'createdAt', 'updatedAt'
+          'code', 'hostId', 'status', 'boardPreset', 'finishRule',
+          'bonusOnSix', 'specialTiles', 'maxPlayers', 'playerIds',
+          'activePlayerId', 'turnCount', 'lastRoll', 'lastMoveSummary',
+          'lastActionId', 'winnerId', 'winnerName', 'createdAt', 'updatedAt'
         ])
         && data.code is string && data.code == roomId && isValidRoomId(data.code)
-        && data.hostUid is string && isValidId(data.hostUid)
+        && data.hostId is string && isValidId(data.hostId)
         && data.status in ['waiting', 'playing', 'finished']
         && data.boardPreset in ['classic', 'wild']
         && data.finishRule in ['exact', 'bounce', 'any']
         && data.bonusOnSix is bool
         && data.specialTiles is bool
         && data.maxPlayers is int && data.maxPlayers >= 2 && data.maxPlayers <= 4
-        && data.playerUids is list && data.playerUids.size() >= 1 && data.playerUids.size() <= 4
-        && data.playerUids[0] is string && isValidId(data.playerUids[0])
-        && data.activePlayerUid is string && isValidId(data.activePlayerUid)
+        && data.playerIds is list && data.playerIds.size() >= 1 && data.playerIds.size() <= 4
+        && data.playerIds[0] is string && isValidId(data.playerIds[0])
+        && data.activePlayerId is string && isValidId(data.activePlayerId)
         && data.turnCount is int && data.turnCount >= 1 && data.turnCount <= 2000
         && data.lastRoll is int && data.lastRoll >= 1 && data.lastRoll <= 6
         && data.lastMoveSummary is string && data.lastMoveSummary.size() <= 140
         && data.lastActionId is string && data.lastActionId.size() <= 64
-        && data.winnerUid is string && data.winnerUid.size() <= 128
+        && data.winnerId is string && data.winnerId.size() <= 128
         && data.winnerName is string && data.winnerName.size() <= 32
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidRoomPlayer(data, playerUid) {
+    function isValidRoomPlayer(data, playerId) {
       return data.keys().hasAll([
-          'uid', 'displayName', 'seatIndex', 'paletteId', 'position',
+          'playerId', 'displayName', 'seatIndex', 'paletteId', 'position',
           'hasShield', 'rolls', 'laddersClimbed', 'snakesBitten',
           'sixesRolled', 'lastEmote', 'lastEmoteAt', 'joinedAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'seatIndex', 'paletteId', 'position',
+          'playerId', 'displayName', 'seatIndex', 'paletteId', 'position',
           'hasShield', 'rolls', 'laddersClimbed', 'snakesBitten',
           'sixesRolled', 'lastEmote', 'lastEmoteAt', 'joinedAt', 'updatedAt'
         ])
-        && data.uid is string && data.uid == playerUid && isValidId(data.uid)
+        && data.playerId is string && data.playerId == playerId && isValidId(data.playerId)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 24
         && data.seatIndex is int && data.seatIndex >= 0 && data.seatIndex <= 3
         && data.paletteId in ['crimson', 'cobalt', 'emerald', 'amber']
@@ -99,31 +103,53 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMatchHistory(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'mode', 'boardPreset', 'outcome', 'winnerName',
+          'finalPosition', 'rolls', 'laddersClimbed', 'snakesBitten',
+          'playerCount', 'roomCode', 'playedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'mode', 'boardPreset', 'outcome', 'winnerName',
+          'finalPosition', 'rolls', 'laddersClimbed', 'snakesBitten',
+          'playerCount', 'roomCode', 'playedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.mode in ['local', 'online']
+        && data.boardPreset in ['classic', 'wild']
+        && data.outcome in ['win', 'loss']
+        && data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 32
+        && data.finalPosition is int && data.finalPosition >= 1 && data.finalPosition <= 100
+        && data.rolls is int && data.rolls >= 0 && data.rolls <= 2000
+        && data.laddersClimbed is int && data.laddersClimbed >= 0 && data.laddersClimbed <= 500
+        && data.snakesBitten is int && data.snakesBitten >= 0 && data.snakesBitten <= 500
+        && data.playerCount is int && data.playerCount >= 2 && data.playerCount <= 4
+        && data.roomCode is string && data.roomCode.size() <= 6
+        && data.playedAt is timestamp;
+    }
+
+    // Online multiplayer rooms: accessible by exact 6-char room code without login
     match /rooms/{roomId} {
-      allow get: if isVerified() && isValidRoomId(roomId) && (
-        request.auth.uid in existing().playerUids || existing().status == 'waiting'
-      );
+      allow get: if isValidRoomId(roomId);
+      allow list: if false;
 
-      allow list: if isVerified() && request.auth.uid in existing().playerUids;
-
-      allow create: if isVerified() && isValidRoomId(roomId)
+      allow create: if isValidRoomId(roomId)
         && isValidRoom(incoming(), roomId)
-        && incoming().hostUid == request.auth.uid
         && incoming().status == 'waiting'
-        && incoming().playerUids.size() == 1
-        && incoming().playerUids[0] == request.auth.uid
-        && incoming().activePlayerUid == request.auth.uid
+        && incoming().playerIds.size() == 1
+        && incoming().playerIds[0] == incoming().hostId
+        && incoming().activePlayerId == incoming().hostId
         && incoming().turnCount == 1
-        && incoming().winnerUid == ''
+        && incoming().winnerId == ''
         && incoming().winnerName == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified() && isValidRoomId(roomId)
+      allow update: if isValidRoomId(roomId)
         && isValidRoom(incoming(), roomId)
         && existing().status != 'finished'
         && incoming().code == existing().code
-        && incoming().hostUid == existing().hostUid
+        && incoming().hostId == existing().hostId
         && incoming().boardPreset == existing().boardPreset
         && incoming().finishRule == existing().finishRule
         && incoming().bonusOnSix == existing().bonusOnSix
@@ -132,57 +158,44 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Action 1: Join waiting room
+          // Action 1: Guest or user joins waiting room
           (
             existing().status == 'waiting'
-            && !(request.auth.uid in existing().playerUids)
-            && existing().playerUids.size() < existing().maxPlayers
-            && incoming().playerUids.hasAll(existing().playerUids)
-            && incoming().playerUids.size() == existing().playerUids.size() + 1
-            && request.auth.uid in incoming().playerUids
-            && incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'updatedAt'])
+            && existing().playerIds.size() < existing().maxPlayers
+            && incoming().playerIds.hasAll(existing().playerIds)
+            && incoming().playerIds.size() == existing().playerIds.size() + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['playerIds', 'updatedAt'])
           )
-          // Action 2: Host starts match
+          // Action 2: Start waiting room match
           || (
             existing().status == 'waiting'
-            && request.auth.uid == existing().hostUid
-            && existing().playerUids.size() >= 2
+            && existing().playerIds.size() >= 2
             && incoming().status == 'playing'
-            && incoming().activePlayerUid in existing().playerUids
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activePlayerUid', 'lastMoveSummary', 'updatedAt'])
+            && incoming().activePlayerId in existing().playerIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activePlayerId', 'lastMoveSummary', 'updatedAt'])
           )
-          // Action 3: Active player executes turn
+          // Action 3: Advance turn in active match
           || (
             existing().status == 'playing'
-            && request.auth.uid == existing().activePlayerUid
-            && incoming().activePlayerUid in existing().playerUids
+            && incoming().activePlayerId in existing().playerIds
             && (
-              (incoming().status == 'playing' && incoming().winnerUid == '' && incoming().winnerName == '')
-              || (incoming().status == 'finished' && incoming().winnerUid in existing().playerUids && incoming().winnerName.size() >= 1)
+              (incoming().status == 'playing' && incoming().winnerId == '' && incoming().winnerName == '')
+              || (incoming().status == 'finished' && incoming().winnerId in existing().playerIds && incoming().winnerName.size() >= 1)
             )
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'activePlayerUid', 'turnCount', 'lastRoll', 'lastMoveSummary',
-              'lastActionId', 'status', 'winnerUid', 'winnerName', 'updatedAt'
+              'activePlayerId', 'turnCount', 'lastRoll', 'lastMoveSummary',
+              'lastActionId', 'status', 'winnerId', 'winnerName', 'updatedAt'
             ])
           )
         );
 
       allow delete: if false;
 
-      match /players/{playerUid} {
-        allow get: if isVerified() && isValidRoomId(roomId) && isValidId(playerUid) && (
-          request.auth.uid in getRoom(roomId).data.playerUids
-          || getRoom(roomId).data.status == 'waiting'
-        );
+      match /players/{playerId} {
+        allow get, list: if isValidRoomId(roomId) && exists(/databases/$(database)/documents/rooms/$(roomId));
 
-        allow list: if isVerified() && isValidRoomId(roomId) && (
-          request.auth.uid in getRoom(roomId).data.playerUids
-          || getRoom(roomId).data.status == 'waiting'
-        );
-
-        allow create: if isVerified() && isValidRoomId(roomId) && isValidId(playerUid)
-          && request.auth.uid == playerUid
-          && isValidRoomPlayer(incoming(), playerUid)
+        allow create: if isValidRoomId(roomId) && isValidId(playerId)
+          && isValidRoomPlayer(incoming(), playerId)
           && incoming().position == 1
           && incoming().hasShield == false
           && incoming().rolls == 0
@@ -192,30 +205,29 @@ service cloud.firestore {
           && incoming().joinedAt == request.time
           && incoming().updatedAt == request.time
           && existsAfter(/databases/$(database)/documents/rooms/$(roomId))
-          && request.auth.uid in getRoomAfter(roomId).data.playerUids
+          && playerId in getRoomAfter(roomId).data.playerIds
           && getRoomAfter(roomId).data.status == 'waiting';
 
-        allow update: if isVerified() && isValidRoomId(roomId) && isValidId(playerUid)
-          && request.auth.uid == playerUid
-          && isValidRoomPlayer(incoming(), playerUid)
-          && incoming().uid == existing().uid
+        allow update: if isValidRoomId(roomId) && isValidId(playerId)
+          && isValidRoomPlayer(incoming(), playerId)
+          && incoming().playerId == existing().playerId
           && incoming().seatIndex == existing().seatIndex
           && incoming().paletteId == existing().paletteId
           && incoming().joinedAt == existing().joinedAt
           && incoming().updatedAt == request.time
           && (
-            // Action 1: Active player updates their move & stats
+            // Action 1: Active player move update
             (
               getRoom(roomId).data.status == 'playing'
-              && getRoom(roomId).data.activePlayerUid == request.auth.uid
+              && getRoom(roomId).data.activePlayerId == playerId
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'position', 'hasShield', 'rolls', 'laddersClimbed',
                 'snakesBitten', 'sixesRolled', 'updatedAt'
               ])
             )
-            // Action 2: Room member sends quick reaction emote
+            // Action 2: Player quick reaction emote
             || (
-              request.auth.uid in getRoom(roomId).data.playerUids
+              playerId in getRoom(roomId).data.playerIds
               && getRoom(roomId).data.status != 'finished'
               && incoming().diff(existing()).affectedKeys().hasOnly(['lastEmote', 'lastEmoteAt', 'updatedAt'])
             )
@@ -223,6 +235,17 @@ service cloud.firestore {
 
         allow delete: if false;
       }
+    }
+
+    // Authenticated user win/loss match history (Login required only here)
+    match /users/{userId}/history/{matchId} {
+      allow get, list: if isOwner(userId);
+
+      allow create: if isOwner(userId) && isValidId(matchId)
+        && isValidMatchHistory(incoming(), userId)
+        && incoming().playedAt == request.time;
+
+      allow update, delete: if false;
     }
   }
 }

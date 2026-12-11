@@ -1,14 +1,17 @@
 import { User } from 'firebase/auth';
 import {
+  addDoc,
   arrayUnion,
   collection,
   doc,
   getDoc,
+  getDocs,
   limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
+  Timestamp,
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
@@ -17,11 +20,27 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   EmoteType,
   GameSettings,
+  MatchHistoryRecord,
   OnlineRoomDoc,
   OnlineRoomPlayerDoc,
 } from '../types/game';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const GUEST_ID_KEY = 'reclan_dice_guest_id_v1';
+
+export function getOrCreateGuestPlayerId(): string {
+  try {
+    const existing = localStorage.getItem(GUEST_ID_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
+      return existing;
+    }
+    const fresh = `guest_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    localStorage.setItem(GUEST_ID_KEY, fresh);
+    return fresh;
+  } catch {
+    return `guest_${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
 
 export function generateRoomCode(): string {
   let code = '';
@@ -37,43 +56,43 @@ export function sanitizeDisplayName(raw: string, fallback = 'Player'): string {
 }
 
 export async function createOnlineRoom(
-  user: User,
+  playerId: string,
   settings: GameSettings,
   rawName: string
 ): Promise<string> {
-  const displayName = sanitizeDisplayName(rawName, user.displayName || 'Host');
+  const displayName = sanitizeDisplayName(rawName, 'Host');
   const code = generateRoomCode();
   const roomPath = `rooms/${code}`;
-  const playerPath = `rooms/${code}/players/${user.uid}`;
+  const playerPath = `rooms/${code}/players/${playerId}`;
 
   try {
     const batch = writeBatch(db);
     const roomRef = doc(db, 'rooms', code);
-    const playerRef = doc(db, 'rooms', code, 'players', user.uid);
+    const playerRef = doc(db, 'rooms', code, 'players', playerId);
 
     batch.set(roomRef, {
       code,
-      hostUid: user.uid,
+      hostId: playerId,
       status: 'waiting',
       boardPreset: settings.boardPreset,
       finishRule: settings.finishRule,
       bonusOnSix: settings.bonusOnSix,
       specialTiles: settings.specialTiles,
       maxPlayers: Math.max(2, Math.min(4, settings.playerCount)),
-      playerUids: [user.uid],
-      activePlayerUid: user.uid,
+      playerIds: [playerId],
+      activePlayerId: playerId,
       turnCount: 1,
       lastRoll: 6,
-      lastMoveSummary: 'Room created. Waiting for players to join.',
+      lastMoveSummary: 'Room ready. Share code to invite players.',
       lastActionId: 'init',
-      winnerUid: '',
+      winnerId: '',
       winnerName: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
 
     batch.set(playerRef, {
-      uid: user.uid,
+      playerId,
       displayName,
       seatIndex: 0,
       paletteId: PLAYER_PALETTES[0].id,
@@ -97,7 +116,7 @@ export async function createOnlineRoom(
 }
 
 export async function joinOnlineRoom(
-  user: User,
+  playerId: string,
   rawCode: string,
   rawName: string
 ): Promise<string> {
@@ -121,31 +140,31 @@ export async function joinOnlineRoom(
   }
 
   const room = snap.data() as OnlineRoomDoc;
-  if (room.playerUids.includes(user.uid)) {
+  if (room.playerIds.includes(playerId)) {
     return code;
   }
   if (room.status !== 'waiting') {
     throw new Error('That match has already started.');
   }
-  if (room.playerUids.length >= room.maxPlayers) {
+  if (room.playerIds.length >= room.maxPlayers) {
     throw new Error('That room is already full.');
   }
 
-  const seatIndex = room.playerUids.length;
+  const seatIndex = room.playerIds.length;
   const palette = PLAYER_PALETTES[seatIndex % PLAYER_PALETTES.length];
-  const displayName = sanitizeDisplayName(rawName, user.displayName || `Player ${seatIndex + 1}`);
+  const displayName = sanitizeDisplayName(rawName, `Player ${seatIndex + 1}`);
 
   try {
     const batch = writeBatch(db);
-    const playerRef = doc(db, 'rooms', code, 'players', user.uid);
+    const playerRef = doc(db, 'rooms', code, 'players', playerId);
 
     batch.update(roomRef, {
-      playerUids: arrayUnion(user.uid),
+      playerIds: arrayUnion(playerId),
       updatedAt: serverTimestamp(),
     });
 
     batch.set(playerRef, {
-      uid: user.uid,
+      playerId,
       displayName,
       seatIndex,
       paletteId: palette.id,
@@ -170,14 +189,14 @@ export async function joinOnlineRoom(
 
 export async function startOnlineMatch(
   roomCode: string,
-  firstPlayerUid: string,
+  firstPlayerId: string,
   firstPlayerName: string
 ): Promise<void> {
   const path = `rooms/${roomCode}`;
   try {
     await updateDoc(doc(db, 'rooms', roomCode), {
       status: 'playing',
-      activePlayerUid: firstPlayerUid,
+      activePlayerId: firstPlayerId,
       lastMoveSummary: `Match started! ${firstPlayerName}'s turn.`,
       updatedAt: serverTimestamp(),
     });
@@ -188,14 +207,14 @@ export async function startOnlineMatch(
 
 export async function commitOnlineTurn(params: {
   roomCode: string;
-  playerUid: string;
-  nextActivePlayerUid: string;
+  playerId: string;
+  nextActivePlayerId: string;
   turnCount: number;
   lastRoll: number;
   lastMoveSummary: string;
   lastActionId: string;
   wonMatch: boolean;
-  winnerUid: string;
+  winnerId: string;
   winnerName: string;
   position: number;
   hasShield: boolean;
@@ -208,18 +227,18 @@ export async function commitOnlineTurn(params: {
   try {
     const batch = writeBatch(db);
     batch.update(doc(db, 'rooms', params.roomCode), {
-      activePlayerUid: params.nextActivePlayerUid,
+      activePlayerId: params.nextActivePlayerId,
       turnCount: params.turnCount,
       lastRoll: params.lastRoll,
       lastMoveSummary: params.lastMoveSummary.slice(0, 140),
       lastActionId: params.lastActionId.slice(0, 64),
       status: params.wonMatch ? 'finished' : 'playing',
-      winnerUid: params.wonMatch ? params.winnerUid : '',
+      winnerId: params.wonMatch ? params.winnerId : '',
       winnerName: params.wonMatch ? params.winnerName.slice(0, 32) : '',
       updatedAt: serverTimestamp(),
     });
 
-    batch.update(doc(db, 'rooms', params.roomCode, 'players', params.playerUid), {
+    batch.update(doc(db, 'rooms', params.roomCode, 'players', params.playerId), {
       position: params.position,
       hasShield: params.hasShield,
       rolls: params.rolls,
@@ -237,12 +256,12 @@ export async function commitOnlineTurn(params: {
 
 export async function sendOnlineEmote(
   roomCode: string,
-  playerUid: string,
+  playerId: string,
   emote: EmoteType
 ): Promise<void> {
-  const path = `rooms/${roomCode}/players/${playerUid}`;
+  const path = `rooms/${roomCode}/players/${playerId}`;
   try {
-    await updateDoc(doc(db, 'rooms', roomCode, 'players', playerUid), {
+    await updateDoc(doc(db, 'rooms', roomCode, 'players', playerId), {
       lastEmote: emote,
       lastEmoteAt: Date.now(),
       updatedAt: serverTimestamp(),
@@ -300,4 +319,62 @@ export function subscribeToRoom(
     unsubRoom();
     unsubPlayers();
   };
+}
+
+export async function saveUserMatchHistory(
+  user: User,
+  payload: Omit<MatchHistoryRecord, 'id' | 'userId' | 'playedAtMs'>
+): Promise<void> {
+  const path = `users/${user.uid}/history`;
+  try {
+    await addDoc(collection(db, 'users', user.uid, 'history'), {
+      userId: user.uid,
+      mode: payload.mode,
+      boardPreset: payload.boardPreset,
+      outcome: payload.outcome,
+      winnerName: payload.winnerName.slice(0, 32),
+      finalPosition: Math.max(1, Math.min(100, payload.finalPosition)),
+      rolls: Math.max(0, payload.rolls),
+      laddersClimbed: Math.max(0, payload.laddersClimbed),
+      snakesBitten: Math.max(0, payload.snakesBitten),
+      playerCount: Math.max(2, Math.min(4, payload.playerCount)),
+      roomCode: payload.roomCode.slice(0, 6),
+      playedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function loadUserMatchHistory(user: User): Promise<MatchHistoryRecord[]> {
+  const path = `users/${user.uid}/history`;
+  try {
+    const q = query(
+      collection(db, 'users', user.uid, 'history'),
+      orderBy('playedAt', 'desc'),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const ts = data.playedAt as Timestamp | undefined;
+      return {
+        id: d.id,
+        userId: data.userId,
+        mode: data.mode,
+        boardPreset: data.boardPreset,
+        outcome: data.outcome,
+        winnerName: data.winnerName,
+        finalPosition: data.finalPosition,
+        rolls: data.rolls,
+        laddersClimbed: data.laddersClimbed,
+        snakesBitten: data.snakesBitten,
+        playerCount: data.playerCount,
+        roomCode: data.roomCode,
+        playedAtMs: ts ? ts.toMillis() : Date.now(),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }

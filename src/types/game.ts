@@ -38,7 +38,7 @@ export interface PlayerStats {
 
 export interface PlayerState {
   config: PlayerConfig;
-  position: number; // 1..100
+  position: number;
   hasShield: boolean;
   stats: PlayerStats;
   lastEmote?: EmoteType | '';
@@ -101,25 +101,25 @@ export interface LocalRecords {
 
 export interface OnlineRoomDoc {
   code: string;
-  hostUid: string;
+  hostId: string;
   status: 'waiting' | 'playing' | 'finished';
   boardPreset: BoardPreset;
   finishRule: FinishRule;
   bonusOnSix: boolean;
   specialTiles: boolean;
   maxPlayers: number;
-  playerUids: string[];
-  activePlayerUid: string;
+  playerIds: string[];
+  activePlayerId: string;
   turnCount: number;
   lastRoll: number;
   lastMoveSummary: string;
   lastActionId: string;
-  winnerUid: string;
+  winnerId: string;
   winnerName: string;
 }
 
 export interface OnlineRoomPlayerDoc {
-  uid: string;
+  playerId: string;
   displayName: string;
   seatIndex: number;
   paletteId: 'crimson' | 'cobalt' | 'emerald' | 'amber';
@@ -131,4 +131,20 @@ export interface OnlineRoomPlayerDoc {
   sixesRolled: number;
   lastEmote: string;
   lastEmoteAt: number;
+}
+
+export interface MatchHistoryRecord {
+  id: string;
+  userId: string;
+  mode: 'local' | 'online';
+  boardPreset: BoardPreset;
+  outcome: 'win' | 'loss';
+  winnerName: string;
+  finalPosition: number;
+  rolls: number;
+  laddersClimbed: number;
+  snakesBitten: number;
+  playerCount: number;
+  roomCode: string;
+  playedAtMs: number;
 }

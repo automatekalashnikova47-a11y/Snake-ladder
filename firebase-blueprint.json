@@ -2,7 +2,7 @@
   "entities": {
     "Room": {
       "title": "Online Multiplayer Room",
-      "description": "Shared room state for an online Serpent & Rung Snakes and Ladders match.",
+      "description": "Shared room state for an online Reclan Dice match (supports guest and signed-in players).",
       "type": "object",
       "properties": {
         "code": {
@@ -11,7 +11,7 @@
           "maxLength": 6,
           "pattern": "^[A-Z0-9]{6}$"
         },
-        "hostUid": {
+        "hostId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -38,10 +38,10 @@
         "maxPlayers": {
           "type": "integer"
         },
-        "playerUids": {
+        "playerIds": {
           "type": "array"
         },
-        "activePlayerUid": {
+        "activePlayerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -61,7 +61,7 @@
           "type": "string",
           "maxLength": 64
         },
-        "winnerUid": {
+        "winnerId": {
           "type": "string",
           "maxLength": 128
         },
@@ -80,20 +80,20 @@
       },
       "required": [
         "code",
-        "hostUid",
+        "hostId",
         "status",
         "boardPreset",
         "finishRule",
         "bonusOnSix",
         "specialTiles",
         "maxPlayers",
-        "playerUids",
-        "activePlayerUid",
+        "playerIds",
+        "activePlayerId",
         "turnCount",
         "lastRoll",
         "lastMoveSummary",
         "lastActionId",
-        "winnerUid",
+        "winnerId",
         "winnerName",
         "createdAt",
         "updatedAt"
@@ -101,10 +101,10 @@
     },
     "RoomPlayer": {
       "title": "Online Room Player",
-      "description": "Per-player state, board square position, shield status, and reaction inside an online room.",
+      "description": "Per-player state, square position, shield status, and reaction inside an online room.",
       "type": "object",
       "properties": {
-        "uid": {
+        "playerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
@@ -157,7 +157,7 @@
         }
       },
       "required": [
-        "uid",
+        "playerId",
         "displayName",
         "seatIndex",
         "paletteId",
@@ -172,6 +172,73 @@
         "joinedAt",
         "updatedAt"
       ]
+    },
+    "MatchHistoryEntry": {
+      "title": "User Match History Entry",
+      "description": "Saved win or loss record for an authenticated Google user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["local", "online"]
+        },
+        "boardPreset": {
+          "type": "string",
+          "enum": ["classic", "wild"]
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["win", "loss"]
+        },
+        "winnerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "finalPosition": {
+          "type": "integer"
+        },
+        "rolls": {
+          "type": "integer"
+        },
+        "laddersClimbed": {
+          "type": "integer"
+        },
+        "snakesBitten": {
+          "type": "integer"
+        },
+        "playerCount": {
+          "type": "integer"
+        },
+        "roomCode": {
+          "type": "string",
+          "maxLength": 6
+        },
+        "playedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "mode",
+        "boardPreset",
+        "outcome",
+        "winnerName",
+        "finalPosition",
+        "rolls",
+        "laddersClimbed",
+        "snakesBitten",
+        "playerCount",
+        "roomCode",
+        "playedAt"
+      ]
     }
   },
   "firestore": {
@@ -179,9 +246,13 @@
       "schema": { "$ref": "#/entities/Room" },
       "description": "Online multiplayer game rooms keyed by 6-character uppercase room code."
     },
-    "/rooms/{roomId}/players/{playerUid}": {
+    "/rooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
-      "description": "Connected players inside an online multiplayer room, keyed by Firebase Auth UID."
+      "description": "Connected players inside an online multiplayer room, keyed by guest or auth player ID."
+    },
+    "/users/{userId}/history/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchHistoryEntry" },
+      "description": "Private authenticated win/loss match history owned by the signed-in user."
     }
   }
 }

@@ -1,22 +1,23 @@
-# Security Specification — Serpent & Rung Online Multiplayer
+# Security Specification — Reclan Dice
 
 ## 1. Data Invariants
-1. A `Room` (`/rooms/{roomId}`) can only be created by an authenticated, email-verified user who sets `hostUid == request.auth.uid`, `playerUids == [request.auth.uid]`, `status == 'waiting'`, `turnCount == 1`, and server timestamps.
-2. A `RoomPlayer` (`/rooms/{roomId}/players/{playerUid}`) can only be created when `playerUid == request.auth.uid` and `request.auth.uid` is atomically present in `getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids`.
-3. Only the room host (`hostUid`) may transition a room from `waiting` to `playing` (with >= 2 players).
-4. Only the current `activePlayerUid` may advance turn state on `/rooms/{roomId}` or update their own movement stats on `/rooms/{roomId}/players/{playerUid}`.
-5. Once `status == 'finished'`, the room is terminally locked against all further updates or deletes.
+1. Online multiplayer rooms (`/rooms/{roomId}`) are keyed by a 6-character uppercase code and allow guest and authenticated players to play without mandatory sign-in.
+2. Room creation strictly validates schema keys (`hasAll` + `hasOnly`), starting state (`status == 'waiting'`, `turnCount == 1`, `playerIds.size() == 1`), and server timestamps (`request.time`).
+3. Room `list` queries are completely disabled (`allow list: if false`) so rooms cannot be enumerated or scraped—players only access a room by exact 6-character code.
+4. Player documents (`/rooms/{roomId}/players/{playerId}`) enforce `getAfter` atomicity on creation (`playerId in getRoomAfter(roomId).data.playerIds`), immutable seat/palette/join timestamps, and action-scoped updates.
+5. Terminal state locking prevents any updates to a room once `status == 'finished'`.
+6. Match History (`/users/{userId}/history/{matchId}`) is strictly private and requires verified Google authentication (`request.auth.uid == userId && request.auth.token.email_verified == true`).
 
 ## 2. Dirty Dozen Adversarial Payloads
-1. Unauthenticated room create -> `PERMISSION_DENIED`
-2. Unverified email room create -> `PERMISSION_DENIED`
-3. Spoofed `hostUid != request.auth.uid` on create -> `PERMISSION_DENIED`
-4. Shadow/ghost field `isAdmin: true` on room create -> `PERMISSION_DENIED`
-5. Oversized `roomId` (`> 6` chars or invalid characters) -> `PERMISSION_DENIED`
-6. Client-forged `createdAt` timestamp != `request.time` -> `PERMISSION_DENIED`
-7. Non-active player attempting to advance `activePlayerUid` / `turnCount` -> `PERMISSION_DENIED`
-8. Player attempting to mutate another player's `/players/{otherUid}` document -> `PERMISSION_DENIED`
-9. Updating a room after `status == 'finished'` -> `PERMISSION_DENIED`
-10. Joining a room that is already `'playing'` or full (`playerUids.size() >= maxPlayers`) -> `PERMISSION_DENIED`
-11. Unscoped `list` query on `/rooms` without `array-contains` UID filter -> `PERMISSION_DENIED`
-12. Creating a `/players/{uid}` doc without being in `getAfter(room).playerUids` -> `PERMISSION_DENIED`
+1. Unauthenticated read or write on `/users/{userId}/history/{matchId}` -> `PERMISSION_DENIED`
+2. Authenticated user reading/writing another user's `/users/{otherUid}/history` -> `PERMISSION_DENIED`
+3. Unverified email user writing to `/users/{userId}/history` -> `PERMISSION_DENIED`
+4. Shadow/ghost field `isAdmin: true` on room or match history create -> `PERMISSION_DENIED`
+5. Unscoped `list` query on `/rooms` -> `PERMISSION_DENIED`
+6. Oversized `roomId` (`> 6` chars or lowercase) -> `PERMISSION_DENIED`
+7. Client-forged `createdAt` or `playedAt` != `request.time` -> `PERMISSION_DENIED`
+8. Updating a room after `status == 'finished'` -> `PERMISSION_DENIED`
+9. Joining a room that is already `'playing'` or full (`playerIds.size() >= maxPlayers`) -> `PERMISSION_DENIED`
+10. Creating a `/players/{playerId}` doc without being in `getAfter(room).playerIds` -> `PERMISSION_DENIED`
+11. Mutating `seatIndex` or `paletteId` on `/players/{playerId}` update -> `PERMISSION_DENIED`
+12. Deleting any room, player, or history document -> `PERMISSION_DENIED`

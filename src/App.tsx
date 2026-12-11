@@ -1,10 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Pause, Volume2, VolumeX, ArrowUpRight, ArrowDownRight, Shield } from 'lucide-react';
-import tabletopTextureUrl from './assets/images/tabletop_walnut_surface_1796971294855.jpg';
+import {
+  Pause,
+  Volume2,
+  VolumeX,
+  ArrowUpRight,
+  ArrowDownRight,
+  Shield,
+  History,
+} from 'lucide-react';
 import { DiceWidget } from './components/DiceWidget';
 import { GameBoard } from './components/GameBoard';
-import { FateChoiceModal, PauseModal, VictoryModal } from './components/Modals';
+import {
+  FateChoiceModal,
+  MatchHistoryModal,
+  PauseModal,
+  VictoryModal,
+} from './components/Modals';
 import { TitleScreen } from './components/TitleScreen';
 import { TokenIcon } from './components/TokenIcon';
 import {
@@ -20,7 +32,10 @@ import { auth, signInWithGoogle, signOutUser } from './firebase';
 import {
   commitOnlineTurn,
   createOnlineRoom,
+  getOrCreateGuestPlayerId,
   joinOnlineRoom,
+  loadUserMatchHistory,
+  saveUserMatchHistory,
   sendOnlineEmote,
   startOnlineMatch,
   subscribeToRoom,
@@ -32,7 +47,7 @@ import {
   FateChoicePrompt,
   GameSettings,
   GameState,
-  LocalRecords,
+  MatchHistoryRecord,
   MoveEvent,
   OnlineRoomDoc,
   OnlineRoomPlayerDoc,
@@ -41,29 +56,6 @@ import {
   PlayMode,
 } from './types/game';
 import { soundEngine } from './utils/sound';
-
-const RECORDS_STORAGE_KEY = 'serpent_rung_records_v1';
-
-function loadRecords(): LocalRecords {
-  try {
-    const raw = localStorage.getItem(RECORDS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LocalRecords;
-      if (typeof parsed.gamesPlayed === 'number') return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return { gamesPlayed: 0, winsByPlayer: {}, bestTurns: null };
-}
-
-function saveRecords(records: LocalRecords): void {
-  try {
-    localStorage.setItem(RECORDS_STORAGE_KEY, JSON.stringify(records));
-  } catch {
-    // ignore storage errors
-  }
-}
 
 function createDefaultPlayers(): PlayerConfig[] {
   return PLAYER_PALETTES.map((palette, idx) => ({
@@ -94,7 +86,7 @@ function mapOnlinePlayers(onlinePlayers: OnlineRoomPlayerDoc[]): PlayerState[] {
       PLAYER_PALETTES.find((p) => p.id === op.paletteId) || PLAYER_PALETTES[0];
     return {
       config: {
-        id: op.uid,
+        id: op.playerId,
         name: op.displayName,
         isBot: false,
         palette,
@@ -143,12 +135,10 @@ export default function App() {
   const [statusMessage, setStatusMessage] = useState('Roll the dice to begin.');
   const [winner, setWinner] = useState<PlayerState | null>(null);
   const [isMuted, setIsMuted] = useState(() => soundEngine.isMuted());
-  const [records, setRecords] = useState<LocalRecords>(() => loadRecords());
 
-  // Online Multiplayer State
-  const [authReady, setAuthReady] = useState(false);
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [onlineName, setOnlineName] = useState('');
+  // Guest-capable Online Multiplayer State (NO login required!)
+  const [guestPlayerId] = useState(() => getOrCreateGuestPlayerId());
+  const [onlineName, setOnlineName] = useState('Guest Player');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
@@ -156,12 +146,23 @@ export default function App() {
   const [onlineBusy, setOnlineBusy] = useState(false);
   const [onlineError, setOnlineError] = useState<string | null>(null);
 
+  // Optional Google Auth strictly for saving & viewing Match History
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyRecords, setHistoryRecords] = useState<MatchHistoryRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historySaved, setHistorySaved] = useState(false);
+
+  const localPlayerId = guestPlayerId;
+
   const matchEpochRef = useRef(0);
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
   const fateResolveRef = useRef<((choice: 'boost' | 'shield' | 'bonus') => void) | null>(null);
   const lastRemoteActionRef = useRef<string>('');
   const localCommittedActionRef = useRef<string>('');
+  const savedMatchKeyRef = useRef<string>('');
 
   // Parse ?room=CODE invite query param on mount
   useEffect(() => {
@@ -180,21 +181,42 @@ export default function App() {
     }
   }, []);
 
-  // Auth listener
+  // Optional Google Auth listener (used only for Match History)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
-      setAuthReady(true);
       if (user?.displayName) {
-        setOnlineName((prev) => prev || user.displayName || 'Player');
+        setOnlineName((prev) =>
+          prev === 'Guest Player' ? user.displayName || prev : prev
+        );
       }
     });
     return unsub;
   }, []);
 
-  // Live Firestore room subscription
+  // Load Match History when signed in and history modal opens
+  const refreshMatchHistory = useCallback(async (user: User) => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const list = await loadUserMatchHistory(user);
+      setHistoryRecords(list);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : 'Unable to load history.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    if (!authReady || !authUser || !activeRoomCode) {
+    if (showHistoryModal && authUser) {
+      refreshMatchHistory(authUser);
+    }
+  }, [showHistoryModal, authUser, refreshMatchHistory]);
+
+  // Live Firestore room subscription (works without login!)
+  useEffect(() => {
+    if (!activeRoomCode) {
       return;
     }
 
@@ -215,10 +237,10 @@ export default function App() {
           lastRemoteActionRef.current = room.lastActionId;
           setMoveLog([]);
           setWinner(null);
+          setHistorySaved(false);
           setGameState('PLAYING');
         }
 
-        // Play audio & log feedback when another player commits a remote turn
         if (
           room.lastActionId &&
           room.lastActionId !== 'init' &&
@@ -245,29 +267,18 @@ export default function App() {
     );
 
     return unsub;
-  }, [authReady, authUser, activeRoomCode]);
-
-  // Keep synced online winner / game over state aligned with onlinePlayers
-  useEffect(() => {
-    if (playMode !== 'online' || !onlineRoom || onlineRoom.status !== 'finished') {
-      return;
-    }
-    const mapped = mapOnlinePlayers(onlinePlayers);
-    const winPlayer =
-      mapped.find((p) => p.config.id === onlineRoom.winnerUid) || mapped[0] || null;
-    if (winPlayer && gameStateRef.current !== 'GAME_OVER') {
-      soundEngine.playVictory();
-      setWinner(winPlayer);
-      setGameState('GAME_OVER');
-    }
-  }, [onlinePlayers, onlineRoom, playMode]);
+  }, [activeRoomCode]);
 
   const isOnlinePlaying = playMode === 'online' && Boolean(onlineRoom);
 
-  const effectivePresetKey = isOnlinePlaying && onlineRoom ? onlineRoom.boardPreset : settings.boardPreset;
-  const effectiveFinishRule = isOnlinePlaying && onlineRoom ? onlineRoom.finishRule : settings.finishRule;
-  const effectiveBonusOnSix = isOnlinePlaying && onlineRoom ? onlineRoom.bonusOnSix : settings.bonusOnSix;
-  const effectiveSpecialTiles = isOnlinePlaying && onlineRoom ? onlineRoom.specialTiles : settings.specialTiles;
+  const effectivePresetKey =
+    isOnlinePlaying && onlineRoom ? onlineRoom.boardPreset : settings.boardPreset;
+  const effectiveFinishRule =
+    isOnlinePlaying && onlineRoom ? onlineRoom.finishRule : settings.finishRule;
+  const effectiveBonusOnSix =
+    isOnlinePlaying && onlineRoom ? onlineRoom.bonusOnSix : settings.bonusOnSix;
+  const effectiveSpecialTiles =
+    isOnlinePlaying && onlineRoom ? onlineRoom.specialTiles : settings.specialTiles;
 
   const activePreset = BOARD_PRESETS[effectivePresetKey];
   const linksByStart = useMemo(() => {
@@ -285,13 +296,68 @@ export default function App() {
 
   const effectiveActiveIndex = useMemo(() => {
     if (isOnlinePlaying && onlineRoom) {
-      const idx = displayPlayers.findIndex((p) => p.config.id === onlineRoom.activePlayerUid);
+      const idx = displayPlayers.findIndex(
+        (p) => p.config.id === onlineRoom.activePlayerId
+      );
       return idx >= 0 ? idx : 0;
     }
     return activeIndex;
   }, [isOnlinePlaying, onlineRoom, displayPlayers, activeIndex]);
 
   const activePlayer = displayPlayers[effectiveActiveIndex] || displayPlayers[0];
+
+  // Auto-save Match History when game ends AND user is signed in with Google
+  const saveCurrentMatchForUser = useCallback(
+    async (user: User, winPlayer: PlayerState, allPlayers: PlayerState[]) => {
+      const key = `${winPlayer.config.id}-${turnCount}-${onlineRoom?.code || 'local'}`;
+      if (savedMatchKeyRef.current === key) return;
+      savedMatchKeyRef.current = key;
+
+      const myOnlinePlayer = isOnlinePlaying
+        ? allPlayers.find((p) => p.config.id === localPlayerId) || allPlayers[0]
+        : allPlayers[0];
+
+      const outcome: 'win' | 'loss' =
+        winPlayer.config.id === myOnlinePlayer.config.id ? 'win' : 'loss';
+
+      try {
+        await saveUserMatchHistory(user, {
+          mode: isOnlinePlaying ? 'online' : 'local',
+          boardPreset: effectivePresetKey,
+          outcome,
+          winnerName: winPlayer.config.name,
+          finalPosition: myOnlinePlayer.position,
+          rolls: myOnlinePlayer.stats.rolls,
+          laddersClimbed: myOnlinePlayer.stats.laddersClimbed,
+          snakesBitten: myOnlinePlayer.stats.snakesBitten,
+          playerCount: allPlayers.length,
+          roomCode: isOnlinePlaying && onlineRoom ? onlineRoom.code : '',
+        });
+        setHistorySaved(true);
+      } catch {
+        // non-fatal if offline
+      }
+    },
+    [effectivePresetKey, isOnlinePlaying, localPlayerId, onlineRoom, turnCount]
+  );
+
+  // Sync online game over and save history if signed in
+  useEffect(() => {
+    if (playMode !== 'online' || !onlineRoom || onlineRoom.status !== 'finished') {
+      return;
+    }
+    const mapped = mapOnlinePlayers(onlinePlayers);
+    const winPlayer =
+      mapped.find((p) => p.config.id === onlineRoom.winnerId) || mapped[0] || null;
+    if (winPlayer && gameStateRef.current !== 'GAME_OVER') {
+      soundEngine.playVictory();
+      setWinner(winPlayer);
+      setGameState('GAME_OVER');
+      if (authUser) {
+        saveCurrentMatchForUser(authUser, winPlayer, mapped);
+      }
+    }
+  }, [authUser, onlinePlayers, onlineRoom, playMode, saveCurrentMatchForUser]);
 
   const showCallout = useCallback((tile: number, text: string, tone: BoardCallout['tone']) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -414,6 +480,8 @@ export default function App() {
       const s = customSettings || settings;
       matchEpochRef.current += 1;
       fateResolveRef.current = null;
+      savedMatchKeyRef.current = '';
+      setHistorySaved(false);
       setFatePrompt(null);
       setPlayMode('local');
       setActiveRoomCode(null);
@@ -442,6 +510,8 @@ export default function App() {
   const handleQuitToTitle = useCallback(() => {
     matchEpochRef.current += 1;
     fateResolveRef.current = null;
+    savedMatchKeyRef.current = '';
+    setHistorySaved(false);
     setFatePrompt(null);
     setIsRolling(false);
     setIsAnimatingMove(false);
@@ -459,34 +529,35 @@ export default function App() {
     soundEngine.playUiClick();
   }, [playMode]);
 
-  // Online lobby handlers
-  const handleGoogleSignIn = async () => {
-    setOnlineBusy(true);
-    setOnlineError(null);
+  const handleGoogleSignIn = async (): Promise<User | null> => {
+    setHistoryError(null);
     try {
       const user = await signInWithGoogle();
-      setOnlineName((prev) => prev || user.displayName || 'Player');
+      return user;
     } catch (err) {
-      setOnlineError(err instanceof Error ? err.message : 'Google Sign-In failed.');
-    } finally {
-      setOnlineBusy(false);
+      setHistoryError(err instanceof Error ? err.message : 'Google Sign-In failed.');
+      return null;
+    }
+  };
+
+  const handleGoogleSignInAndSave = async () => {
+    const user = await handleGoogleSignIn();
+    if (user && winner) {
+      await saveCurrentMatchForUser(user, winner, displayPlayers);
     }
   };
 
   const handleSignOut = async () => {
-    setActiveRoomCode(null);
-    setOnlineRoom(null);
-    setOnlinePlayers([]);
-    setOnlineError(null);
+    setHistoryRecords([]);
+    setHistoryError(null);
     await signOutUser();
   };
 
   const handleCreateOnlineRoom = async () => {
-    if (!authUser) return;
     setOnlineBusy(true);
     setOnlineError(null);
     try {
-      const code = await createOnlineRoom(authUser, settings, onlineName);
+      const code = await createOnlineRoom(localPlayerId, settings, onlineName);
       setActiveRoomCode(code);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to create room.');
@@ -496,11 +567,10 @@ export default function App() {
   };
 
   const handleJoinOnlineRoom = async () => {
-    if (!authUser) return;
     setOnlineBusy(true);
     setOnlineError(null);
     try {
-      const code = await joinOnlineRoom(authUser, joinCodeInput, onlineName);
+      const code = await joinOnlineRoom(localPlayerId, joinCodeInput, onlineName);
       setActiveRoomCode(code);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to join room.');
@@ -515,7 +585,7 @@ export default function App() {
     setOnlineError(null);
     try {
       const first = onlinePlayers[0];
-      await startOnlineMatch(onlineRoom.code, first.uid, first.displayName);
+      await startOnlineMatch(onlineRoom.code, first.playerId, first.displayName);
     } catch (err) {
       setOnlineError(err instanceof Error ? err.message : 'Failed to start match.');
     } finally {
@@ -534,12 +604,11 @@ export default function App() {
   const handleSendEmote = async (emote: EmoteType) => {
     soundEngine.unlock();
     soundEngine.playEmotePop();
-    const targetPlayerId =
-      isOnlinePlaying && authUser ? authUser.uid : activePlayer?.config.id;
+    const targetPlayerId = isOnlinePlaying ? localPlayerId : activePlayer?.config.id;
     if (!targetPlayerId) return;
 
-    if (isOnlinePlaying && onlineRoom && authUser) {
-      await sendOnlineEmote(onlineRoom.code, authUser.uid, emote);
+    if (isOnlinePlaying && onlineRoom) {
+      await sendOnlineEmote(onlineRoom.code, localPlayerId, emote);
     } else {
       setPlayers((prev) =>
         prev.map((p) =>
@@ -563,17 +632,17 @@ export default function App() {
     }
 
     const currentList = isOnlinePlaying ? mapOnlinePlayers(onlinePlayers) : players;
-    const currentIdx = isOnlinePlaying && onlineRoom
-      ? Math.max(0, currentList.findIndex((p) => p.config.id === onlineRoom.activePlayerUid))
-      : activeIndex;
+    const currentIdx =
+      isOnlinePlaying && onlineRoom
+        ? Math.max(0, currentList.findIndex((p) => p.config.id === onlineRoom.activePlayerId))
+        : activeIndex;
     const currentPlayer = currentList[currentIdx];
     if (!currentPlayer) return;
 
-    if (isOnlinePlaying && authUser?.uid !== currentPlayer.config.id) {
+    if (isOnlinePlaying && localPlayerId !== currentPlayer.config.id) {
       return;
     }
 
-    // Seed local animation state from online snapshot during move animation
     if (isOnlinePlaying) {
       setPlayers(currentList);
     }
@@ -652,7 +721,6 @@ export default function App() {
       setHoppingPlayerId(null);
     }
 
-    // Check Special Adventure Tiles (if enabled and not staying put or already on 100)
     if (effectiveSpecialTiles && !stayPut && currentPos < 100) {
       const tileEffect = SPECIAL_TILES[currentPos];
       if (tileEffect === 'gust') {
@@ -744,7 +812,6 @@ export default function App() {
       }
     }
 
-    // Check Ladder or Serpent on currentPos
     const triggeredLink = !stayPut ? linksByStart.get(currentPos) || null : null;
     let finalPos = currentPos;
     let climbedLadder = false;
@@ -752,7 +819,6 @@ export default function App() {
 
     if (triggeredLink) {
       if (triggeredLink.type === 'snake' && hasShield) {
-        // Serpent Shield absorbs the bite!
         hasShield = false;
         specialOutcome = 'Shield Blocked Bite!';
         soundEngine.playShieldBlock();
@@ -832,9 +898,13 @@ export default function App() {
       stats: nextStats,
     };
 
-    setPlayers((prev) =>
-      prev.map((p) => (p.config.id === currentPlayer.config.id ? updatedPlayerObj : p))
-    );
+    let updatedAllPlayers: PlayerState[] = [];
+    setPlayers((prev) => {
+      updatedAllPlayers = prev.map((p) =>
+        p.config.id === currentPlayer.config.id ? updatedPlayerObj : p
+      );
+      return updatedAllPlayers;
+    });
 
     const summaryText = wonMatch
       ? `${currentPlayer.config.name} rolled ${rolled} and reached Square 100!`
@@ -865,23 +935,22 @@ export default function App() {
     };
     setMoveLog((prev) => [event, ...prev].slice(0, 6));
 
-    // Commit to Firestore if in Online Multiplayer
     if (isOnlinePlaying && onlineRoom) {
       const nextIdx = bonusTurn ? currentIdx : (currentIdx + 1) % currentList.length;
-      const nextUid = currentList[nextIdx].config.id;
+      const nextId = currentList[nextIdx].config.id;
       const actionId = `${currentPlayer.config.id}-${Date.now()}`;
       localCommittedActionRef.current = actionId;
 
       await commitOnlineTurn({
         roomCode: onlineRoom.code,
-        playerUid: currentPlayer.config.id,
-        nextActivePlayerUid: nextUid,
+        playerId: currentPlayer.config.id,
+        nextActivePlayerId: nextId,
         turnCount: turnCount + 1,
         lastRoll: rolled,
         lastMoveSummary: summaryText,
         lastActionId: actionId,
         wonMatch,
-        winnerUid: wonMatch ? currentPlayer.config.id : '',
+        winnerId: wonMatch ? currentPlayer.config.id : '',
         winnerName: wonMatch ? currentPlayer.config.name : '',
         position: finalPos,
         hasShield,
@@ -895,6 +964,12 @@ export default function App() {
         soundEngine.playVictory();
         setWinner(updatedPlayerObj);
         setGameState('GAME_OVER');
+        if (authUser) {
+          const updatedOnlineList = currentList.map((p) =>
+            p.config.id === currentPlayer.config.id ? updatedPlayerObj : p
+          );
+          saveCurrentMatchForUser(authUser, updatedPlayerObj, updatedOnlineList);
+        }
       } else if (bonusTurn) {
         soundEngine.playSixBonus();
       }
@@ -903,30 +978,15 @@ export default function App() {
       return;
     }
 
-    // Local Match Finish / Turn Advance
     if (wonMatch) {
       soundEngine.playVictory();
-      setRecords((prev) => {
-        const nextBest =
-          prev.bestTurns === null
-            ? nextStats.rolls
-            : Math.min(prev.bestTurns, nextStats.rolls);
-        const next: LocalRecords = {
-          gamesPlayed: prev.gamesPlayed + 1,
-          winsByPlayer: {
-            ...prev.winsByPlayer,
-            [currentPlayer.config.name]:
-              (prev.winsByPlayer[currentPlayer.config.name] || 0) + 1,
-          },
-          bestTurns: nextBest,
-        };
-        saveRecords(next);
-        return next;
-      });
       setWinner(updatedPlayerObj);
       setStatusMessage(summaryText);
       setIsAnimatingMove(false);
       setGameState('GAME_OVER');
+      if (authUser) {
+        saveCurrentMatchForUser(authUser, updatedPlayerObj, updatedAllPlayers);
+      }
       return;
     }
 
@@ -947,7 +1007,7 @@ export default function App() {
     activeIndex,
     animateAlongLink,
     askFateChoice,
-    authUser?.uid,
+    authUser,
     effectiveBonusOnSix,
     effectiveFinishRule,
     effectiveSpecialTiles,
@@ -956,9 +1016,11 @@ export default function App() {
     isOnlinePlaying,
     isRolling,
     linksByStart,
+    localPlayerId,
     onlinePlayers,
     onlineRoom,
     players,
+    saveCurrentMatchForUser,
     showCallout,
     triggerShake,
     turnCount,
@@ -966,7 +1028,6 @@ export default function App() {
     winner,
   ]);
 
-  // Bot automatic turn trigger (Local mode only)
   useEffect(() => {
     if (
       isOnlinePlaying ||
@@ -994,7 +1055,6 @@ export default function App() {
     winner,
   ]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1009,6 +1069,11 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
+        if (showHistoryModal) {
+          e.preventDefault();
+          setShowHistoryModal(false);
+          return;
+        }
         if (gameStateRef.current === 'PLAYING') {
           e.preventDefault();
           soundEngine.playUiClick();
@@ -1034,7 +1099,7 @@ export default function App() {
       if (e.code === 'Space' && gameStateRef.current === 'PLAYING') {
         e.preventDefault();
         const myTurnOnline =
-          !isOnlinePlaying || (authUser && activePlayer?.config.id === authUser.uid);
+          !isOnlinePlaying || activePlayer?.config.id === localPlayerId;
         if (
           myTurnOnline &&
           !activePlayer?.config.isBot &&
@@ -1052,13 +1117,14 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     activePlayer,
-    authUser,
     executeTurn,
     fatePrompt,
     isAnimatingMove,
     isOnlinePlaying,
     isRolling,
+    localPlayerId,
     playMode,
+    showHistoryModal,
     startNewLocalMatch,
     toggleMute,
   ]);
@@ -1070,31 +1136,22 @@ export default function App() {
     !winner &&
     !fatePrompt &&
     !activePlayer?.config.isBot &&
-    (!isOnlinePlaying || (Boolean(authUser) && activePlayer?.config.id === authUser?.uid));
+    (!isOnlinePlaying || activePlayer?.config.id === localPlayerId);
+
+  const nearVictoryHint =
+    activePlayer && activePlayer.position >= 94 && activePlayer.position < 100
+      ? `Needs ${100 - activePlayer.position} to win!`
+      : null;
 
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#17100C] text-[#F5EDE2]">
-      {/* Grounded Walnut Tabletop Texture */}
+    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#0B0E14] text-slate-100">
+      {/* Bold Modern Obsidian Studio Backdrop */}
       <div
         className="fixed inset-0 pointer-events-none"
         style={{
           background:
-            'radial-gradient(circle at 50% 35%, #342318 0%, #1C130E 58%, #100A07 100%)',
+            'radial-gradient(circle at 25% 20%, rgba(245, 158, 11, 0.08) 0%, transparent 45%), radial-gradient(circle at 80% 80%, rgba(37, 99, 235, 0.08) 0%, transparent 50%), #0B0E14',
         }}
-        aria-hidden="true"
-      />
-      <img
-        src={tabletopTextureUrl}
-        alt=""
-        referrerPolicy="no-referrer"
-        onError={(e) => {
-          e.currentTarget.style.display = 'none';
-        }}
-        className="fixed inset-0 w-full h-full object-cover opacity-45 pointer-events-none"
-        aria-hidden="true"
-      />
-      <div
-        className="fixed inset-0 pointer-events-none bg-radial from-transparent via-black/15 to-black/55"
         aria-hidden="true"
       />
 
@@ -1104,13 +1161,11 @@ export default function App() {
             playMode={playMode}
             onChangePlayMode={setPlayMode}
             settings={settings}
-            records={records}
             isMuted={isMuted}
             onToggleMute={toggleMute}
             onUpdateSettings={setSettings}
             onStartLocalGame={() => startNewLocalMatch()}
-            authReady={authReady}
-            authUser={authUser}
+            localPlayerId={localPlayerId}
             onlineName={onlineName}
             onChangeOnlineName={setOnlineName}
             joinCodeInput={joinCodeInput}
@@ -1119,12 +1174,12 @@ export default function App() {
             onlinePlayers={onlinePlayers}
             onlineBusy={onlineBusy}
             onlineError={onlineError}
-            onGoogleSignIn={handleGoogleSignIn}
-            onSignOut={handleSignOut}
             onCreateOnlineRoom={handleCreateOnlineRoom}
             onJoinOnlineRoom={handleJoinOnlineRoom}
             onStartOnlineMatch={handleStartOnlineMatch}
             onLeaveOnlineRoom={handleLeaveOnlineRoom}
+            authUser={authUser}
+            onOpenHistory={() => setShowHistoryModal(true)}
           />
         ) : (
           <div className="w-full min-h-dvh max-w-[1380px] mx-auto px-3 sm:px-6 py-3 sm:py-5 flex flex-col lg:flex-row items-center justify-center gap-5 lg:gap-8">
@@ -1145,34 +1200,40 @@ export default function App() {
               </div>
             </div>
 
-            {/* Compact Side Tabletop HUD Rail */}
-            <aside className="w-full max-w-[min(92vw,74dvh)] lg:w-[350px] lg:max-w-[350px] shrink-0 flex flex-col gap-3">
+            {/* Modern Bold Right Control Rail */}
+            <aside className="w-full max-w-[min(92vw,74dvh)] lg:w-[360px] lg:max-w-[360px] shrink-0 flex flex-col gap-3">
               {/* Top Utility Strip */}
               <div className="flex items-center justify-between gap-3 px-1">
                 <div className="min-w-0">
                   <h1
-                    className="text-lg font-bold text-[#FAF3EA] leading-tight truncate"
+                    className="text-lg font-extrabold text-white leading-tight truncate"
                     style={{ fontFamily: 'var(--font-display)' }}
                   >
-                    {activePreset.name}
+                    Reclan Dice
                     {isOnlinePlaying && onlineRoom ? ` · ${onlineRoom.code}` : ''}
                   </h1>
-                  <p className="text-xs text-[#BDA995] font-mono tabular-nums">
-                    Turn {turnCount} ·{' '}
-                    {effectiveFinishRule === 'exact'
-                      ? 'Exact 100'
-                      : effectiveFinishRule === 'bounce'
-                        ? 'Bounce Back'
-                        : 'Any ≥ 100'}
+                  <p className="text-xs text-slate-400 font-mono tabular-nums">
+                    Turn {turnCount} · {activePreset.name}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    onClick={() => {
+                      soundEngine.playUiClick();
+                      setShowHistoryModal(true);
+                    }}
+                    aria-label="Match History"
+                    className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
+                  >
+                    <History className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={toggleMute}
                     aria-label={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
-                    className="w-10 h-10 rounded-lg bg-[#261A14]/90 ring-1 ring-amber-200/15 flex items-center justify-center text-[#DFCBB5] hover:text-amber-300 transition-colors cursor-pointer"
+                    className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
                   >
                     {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                   </button>
@@ -1183,32 +1244,59 @@ export default function App() {
                       setGameState('PAUSED');
                     }}
                     aria-label="Pause game"
-                    className="w-10 h-10 rounded-lg bg-[#261A14]/90 ring-1 ring-amber-200/15 flex items-center justify-center text-[#DFCBB5] hover:text-amber-300 transition-colors cursor-pointer"
+                    className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
                   >
                     <Pause className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              {/* Interactive Dice Console */}
+              {/* Live 1 -> 100 Race Tension Bar */}
+              <div className="rounded-xl bg-[#161B22]/95 px-3.5 py-2.5 ring-1 ring-white/10">
+                <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
+                  <span>Race to 100</span>
+                  <span className="font-mono tabular-nums text-amber-300">
+                    Lead: Sq {Math.max(...displayPlayers.map((p) => p.position))}
+                  </span>
+                </div>
+                <div className="relative h-2 w-full rounded-full bg-[#0D1117] ring-1 ring-white/8">
+                  {displayPlayers.map((p) => (
+                    <span
+                      key={p.config.id}
+                      title={`${p.config.name}: Sq ${p.position}`}
+                      style={{
+                        left: `${p.position}%`,
+                        backgroundColor: p.config.palette.fill,
+                        transition: 'left 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+                      }}
+                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full ring-2 ring-[#0B0E14] shadow"
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Bold Dice Console */}
               <DiceWidget
                 value={diceValue}
                 isRolling={isRolling}
                 canRoll={canHumanRoll}
                 statusText={statusMessage}
+                targetHint={nearVictoryHint}
                 onRoll={executeTurn}
               />
 
               {/* Player Roster */}
-              <div className="rounded-xl bg-[#241913]/95 p-3 ring-1 ring-amber-200/12 flex flex-col gap-1.5">
+              <div className="rounded-2xl bg-[#161B22]/95 p-3 ring-1 ring-white/10 flex flex-col gap-1.5">
                 {displayPlayers.map((p, idx) => {
                   const isTurn = idx === effectiveActiveIndex && !winner;
-                  const isMe = isOnlinePlaying && authUser?.uid === p.config.id;
+                  const isMe = isOnlinePlaying && localPlayerId === p.config.id;
                   return (
                     <div
                       key={p.config.id}
-                      className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg transition-colors duration-150 ${
-                        isTurn ? 'bg-[#36261C] ring-1 ring-amber-400/55' : 'bg-transparent'
+                      className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition-colors duration-150 ${
+                        isTurn
+                          ? 'bg-[#21262D] ring-1 ring-amber-400/60'
+                          : 'bg-transparent'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -1222,17 +1310,19 @@ export default function App() {
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`text-sm font-semibold truncate ${
-                                isTurn ? 'text-[#FAF3EA]' : 'text-[#D6C5B3]'
+                              className={`text-sm font-bold truncate ${
+                                isTurn ? 'text-white' : 'text-slate-300'
                               }`}
                             >
                               {p.config.name}
                             </span>
                             {isMe && (
-                              <span className="text-[11px] text-amber-300">· You</span>
+                              <span className="text-[11px] font-semibold text-amber-300">
+                                · You
+                              </span>
                             )}
                             {p.config.isBot && (
-                              <span className="text-[11px] text-[#9A8775]">· Bot</span>
+                              <span className="text-[11px] text-slate-400">· Bot</span>
                             )}
                             {p.hasShield && (
                               <Shield
@@ -1242,7 +1332,7 @@ export default function App() {
                             )}
                           </div>
                           {isTurn && (
-                            <span className="block text-[11px] text-amber-300 leading-tight">
+                            <span className="block text-[11px] text-amber-300 leading-tight font-medium">
                               {p.config.isBot
                                 ? 'Bot Turn'
                                 : isOnlinePlaying && !isMe
@@ -1254,11 +1344,11 @@ export default function App() {
                       </div>
 
                       <div className="text-right shrink-0">
-                        <span className="font-mono text-sm font-bold tabular-nums text-[#FAF3EA]">
+                        <span className="font-mono text-sm font-bold tabular-nums text-white">
                           Sq {p.position}
                         </span>
-                        <span className="block font-mono text-[10px] tabular-nums text-[#9A8775]">
-                          {100 - p.position} to go
+                        <span className="block font-mono text-[10px] tabular-nums text-slate-400">
+                          {100 - p.position} left
                         </span>
                       </div>
                     </div>
@@ -1273,7 +1363,7 @@ export default function App() {
                     key={em}
                     type="button"
                     onClick={() => handleSendEmote(em)}
-                    className="min-h-[38px] px-2 py-1.5 rounded-lg bg-[#241913]/95 hover:bg-[#36261C] text-xs font-semibold text-[#DFCBB5] hover:text-amber-200 ring-1 ring-amber-200/12 transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[38px] px-2 py-1.5 rounded-xl bg-[#161B22] hover:bg-[#21262D] text-xs font-bold text-slate-200 hover:text-amber-300 ring-1 ring-white/10 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {EMOTE_LABELS[em]}
                   </button>
@@ -1281,14 +1371,14 @@ export default function App() {
               </div>
 
               {/* Recent Move Chronicle */}
-              <div className="rounded-xl bg-[#201611]/90 p-3.5 ring-1 ring-amber-200/10 flex flex-col gap-2">
-                <div className="flex items-center justify-between text-xs text-[#9E8B77]">
-                  <span className="font-semibold text-[#CBB8A3]">Recent Moves</span>
+              <div className="rounded-xl bg-[#161B22]/90 p-3.5 ring-1 ring-white/8 flex flex-col gap-2">
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span className="font-bold text-slate-200">Recent Moves</span>
                   <span>Tap snakes or ladders to trace</span>
                 </div>
 
                 {moveLog.length === 0 ? (
-                  <p className="text-xs text-[#8D7A67] py-1">
+                  <p className="text-xs text-slate-400 py-1">
                     {isOnlinePlaying
                       ? statusMessage
                       : 'Land on ladders to climb, shields to guard, or gusts to leap ahead.'}
@@ -1298,12 +1388,10 @@ export default function App() {
                     {moveLog.slice(0, 4).map((ev) => (
                       <li
                         key={ev.id}
-                        className="flex items-center justify-between gap-2 text-[#D6C5B3]"
+                        className="flex items-center justify-between gap-2 text-slate-300"
                       >
                         <span className="truncate">
-                          <span className="font-semibold text-[#FAF3EA]">
-                            {ev.playerName}
-                          </span>{' '}
+                          <span className="font-bold text-white">{ev.playerName}</span>{' '}
                           rolled <span className="font-mono font-bold">{ev.roll}</span>
                           {ev.stayPut
                             ? ' (stayed)'
@@ -1311,7 +1399,7 @@ export default function App() {
                               ? ` (${ev.fromPos}→${ev.landedPos})`
                               : ''}
                         </span>
-                        <span className="shrink-0 font-mono tabular-nums text-[#E5D7C6] flex items-center gap-0.5">
+                        <span className="shrink-0 font-mono tabular-nums text-slate-200 flex items-center gap-0.5">
                           {ev.linkType === 'ladder' && (
                             <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
                           )}
@@ -1330,12 +1418,22 @@ export default function App() {
         )}
       </main>
 
-      {/* Interactive Fate Tile Modal */}
       {fatePrompt && (
         <FateChoiceModal prompt={fatePrompt} onChoose={handleResolveFate} />
       )}
 
-      {/* Pause & Victory Modals */}
+      {showHistoryModal && (
+        <MatchHistoryModal
+          authUser={authUser}
+          records={historyRecords}
+          loading={historyLoading}
+          error={historyError}
+          onGoogleSignIn={handleGoogleSignIn}
+          onSignOut={handleSignOut}
+          onClose={() => setShowHistoryModal(false)}
+        />
+      )}
+
       {gameState === 'PAUSED' && (
         <PauseModal
           isMuted={isMuted}
@@ -1355,8 +1453,10 @@ export default function App() {
           winner={winner}
           players={displayPlayers}
           totalTurns={turnCount}
-          records={records}
           isOnline={isOnlinePlaying}
+          authUser={authUser}
+          historySaved={historySaved}
+          onGoogleSignInAndSave={handleGoogleSignInAndSave}
           onPlayAgain={() => {
             if (isOnlinePlaying) {
               handleQuitToTitle();

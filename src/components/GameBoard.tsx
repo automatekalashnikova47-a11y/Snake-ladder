@@ -98,21 +98,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
   return (
     <div
-      className={`relative w-full aspect-square select-none rounded-2xl bg-[#2A1D15] p-2 sm:p-3 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.75)] ring-1 ring-amber-200/15 ${
+      className={`relative w-full aspect-square select-none rounded-2xl bg-[#161B22] p-2 sm:p-3 shadow-[0_28px_70px_-15px_rgba(0,0,0,0.85)] ring-1 ring-white/15 ${
         boardShake ? 'animate-board-shake' : ''
       }`}
     >
       {/* Inspected Snake / Ladder Route Readout */}
       {inspectedLink && (
-        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-[#1A110C]/95 ring-1 ring-amber-300/40 text-xs font-mono tabular-nums text-[#FAF3EA] shadow-lg pointer-events-none whitespace-nowrap">
+        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-[#0D1117]/95 ring-1 ring-amber-400/50 text-xs font-mono tabular-nums text-white shadow-lg pointer-events-none whitespace-nowrap">
           {inspectedLink.type === 'ladder' ? 'Ladder' : 'Serpent'} {inspectedLink.from} →{' '}
           {inspectedLink.to} ({inspectedLink.to > inspectedLink.from ? '+' : ''}
           {inspectedLink.to - inspectedLink.from})
         </div>
       )}
 
-      {/* Inner brass hairline frame */}
-      <div className="relative w-full h-full rounded-xl overflow-hidden ring-2 ring-[#926C3D]/60 bg-[#EFE4D4]">
+      {/* Inner golden hairline frame */}
+      <div className="relative w-full h-full rounded-xl overflow-hidden ring-2 ring-amber-500/45 bg-[#EFE4D4]">
         {/* 10x10 Tile Grid */}
         <div className="grid grid-cols-10 grid-rows-10 w-full h-full">
           {renderTiles.map((tile) => {
