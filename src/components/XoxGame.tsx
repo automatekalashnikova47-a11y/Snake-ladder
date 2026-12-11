@@ -23,6 +23,7 @@ import {
   createXoxRoom,
   joinXoxRoom,
   leaveXoxRoom,
+  rematchXoxRoom,
   saveUserMatchHistory,
   subscribeToXoxRoom,
 } from '../services/multiplayer';
@@ -273,6 +274,11 @@ export const XoxGame: React.FC<XoxGameProps> = ({
           setOnlineError('Room closed or not found.');
           setActiveRoomCode(null);
           return;
+        }
+        if (room.turnCount === 1 && room.status === 'playing' && room.board === '.........') {
+          timeoutClaimedForTurnRef.current = '';
+          savedMatchKeyRef.current = '';
+          setHistorySaved(false);
         }
         if (room.board !== prevBoardStrRef.current) {
           prevBoardStrRef.current = room.board;
@@ -689,6 +695,21 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     }
   };
 
+  const handleRematchXoxRoom = async () => {
+    if (!onlineRoom) return;
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    setOnlineBusy(true);
+    setOnlineError(null);
+    try {
+      await rematchXoxRoom(onlineRoom);
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : 'Failed to start rematch.');
+    } finally {
+      setOnlineBusy(false);
+    }
+  };
+
   const handleLeaveXoxRoom = () => {
     soundEngine.playUiClick();
     if (onlineRoom && onlineRoom.status !== 'finished') {
@@ -1070,14 +1091,26 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                   <span>{isFinished ? 'Play Again' : 'Reset'}</span>
                 </button>
               ) : isFinished ? (
-                <button
-                  type="button"
-                  onClick={() => handleCreateXoxRoom(effectiveVariant)}
-                  className="shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>New Room</span>
-                </button>
+                onlineRoom?.guestId && !isRoomClosed && !isForfeitWin ? (
+                  <button
+                    type="button"
+                    disabled={onlineBusy}
+                    onClick={handleRematchXoxRoom}
+                    className="shrink-0 min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-xs font-bold text-white flex items-center gap-1.5 shadow-[0_3px_0_#0044AA] cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{onlineBusy ? 'Starting...' : 'Play Again'}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleCreateXoxRoom(effectiveVariant)}
+                    className="shrink-0 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>New Room</span>
+                  </button>
+                )
               ) : onlineRoom?.status === 'playing' ? (
                 turnSecondsLeft === 0 && onlineRoom.activePlayerId !== localPlayerId ? (
                   <button

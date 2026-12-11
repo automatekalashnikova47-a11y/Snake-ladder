@@ -1,12 +1,12 @@
 # Security Specification — Reclan Dice Arcade
 
 ## 1. Data Invariants
-1. Online multiplayer rooms (`/rooms/{roomId}` and `/xoxRooms/{roomId}`) are keyed by a 6-character uppercase code (`^[A-Z0-9]{6}$`) and allow guest and authenticated players to play without mandatory sign-in.
-2. Room creation strictly validates schema keys (`hasAll` + `hasOnly`), starting state (`status == 'waiting'`, `turnCount == 1`), and server timestamps (`request.time`).
-3. Room `list` queries are completely disabled (`allow list: if false`) on both `/rooms` and `/xoxRooms` so rooms cannot be enumerated or scraped.
-4. Player documents (`/rooms/{roomId}/players/{playerId}`) enforce `getAfter` atomicity on creation, immutable seat/palette/join timestamps, and action-scoped updates.
-5. XOX rooms (`/xoxRooms/{roomId}`) validate fixed 9-char board strings (`^[XO.]{9}$`), bounded queues (`^[0-8]{0,5}$`), immutable `hostId`/`variant`/`createdAt`, single-guest joining (`guestId == '' -> validId`), host room closing, and forfeit/timeout completion.
-6. Terminal state locking prevents any updates to a room or XOX room once `status == 'finished'`, while active matches allow valid leave/forfeit transitions or inactive-turn skips.
+1. Online multiplayer rooms (`/rooms/{roomId}`, `/xoxRooms/{roomId}`, `/sosRooms/{roomId}`, and `/rpsRooms/{roomId}`) are keyed by a 6-character uppercase code (`^[A-Z0-9]{6}$`) and allow guest and authenticated players to play without mandatory sign-in.
+2. Room creation strictly validates schema keys (`hasAll` + `hasOnly`), starting state (`status == 'waiting'`, `turnCount == 1` / `round == 1`), and server timestamps (`request.time`).
+3. Room `list` queries are completely disabled (`allow list: if false`) on all room collections so rooms cannot be enumerated or scraped.
+4. Player documents (`/rooms/{roomId}/players/{playerId}`) enforce `getAfter` atomicity on creation/rematch resets, immutable seat/palette/join timestamps, and action-scoped updates.
+5. Game rooms validate bounded board strings (`^[XO.]{9}$` for XOX, `^[SO.]{25,36}$` for SOS), RPS move enums (`rock | paper | scissors`), immutable `hostId`/`variant`/`createdAt`, single-guest joining, host room closing, forfeit/timeout completion, and strict same-room rematch transitions when `status == 'finished'` and `winnerName != 'Room Closed'`.
+6. Closed rooms (`winnerName == 'Room Closed'`) are permanently locked against all further updates.
 7. Match History (`/users/{userId}/history/{matchId}`) is strictly private and requires verified Google authentication (`request.auth.uid == userId && request.auth.token.email_verified == true`).
 
 ## 2. Dirty Dozen Adversarial Payloads

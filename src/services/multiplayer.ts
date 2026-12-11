@@ -10,6 +10,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -24,6 +25,11 @@ import {
   MatchHistoryRecord,
   OnlineRoomDoc,
   OnlineRoomPlayerDoc,
+  RpsChoice,
+  RpsRoomDoc,
+  RpsTargetWins,
+  SosGridSize,
+  SosRoomDoc,
   XoxRoomDoc,
   XoxVariant,
 } from '../types/game';
@@ -445,6 +451,50 @@ export async function skipInactiveOnlineTurn(params: {
   }
 }
 
+export async function rematchOnlineRoom(params: {
+  room: OnlineRoomDoc;
+  players: OnlineRoomPlayerDoc[];
+}): Promise<void> {
+  const { room, players } = params;
+  if (room.status !== 'finished' || room.playerIds.length < 2) return;
+
+  const firstId = room.playerIds[0];
+  const firstName =
+    players.find((p) => p.playerId === firstId)?.displayName || 'Player 1';
+  const roomPath = `rooms/${room.code}`;
+
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'rooms', room.code), {
+      status: 'playing',
+      activePlayerId: firstId,
+      turnCount: 1,
+      lastRoll: 6,
+      lastMoveSummary: `Rematch started! ${firstName}'s turn.`,
+      lastActionId: `rematch-${Date.now()}`.slice(0, 64),
+      winnerId: '',
+      winnerName: '',
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const pid of room.playerIds) {
+      batch.update(doc(db, 'rooms', room.code, 'players', pid), {
+        position: 1,
+        hasShield: false,
+        rolls: 0,
+        laddersClimbed: 0,
+        snakesBitten: 0,
+        sixesRolled: 0,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, roomPath);
+  }
+}
+
 // ============================================================================
 // XOX Online Multiplayer Rooms (Login-free by 6-char room code)
 // ============================================================================
@@ -653,6 +703,562 @@ export async function claimXoxTimeoutWin(params: {
       status: 'finished',
       winnerSymbol: isHostWinner ? 'X' : 'O',
       winnerName: (isHostWinner ? room.hostName : room.guestName).slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rematchXoxRoom(room: XoxRoomDoc): Promise<void> {
+  if (room.status !== 'finished' || !room.guestId || room.winnerName === 'Room Closed') {
+    return;
+  }
+  const nextStarterId = room.winnerSymbol === 'X' ? room.guestId : room.hostId;
+  const path = `xoxRooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'xoxRooms', room.code), {
+      board: '.........',
+      xQueue: '',
+      oQueue: '',
+      activePlayerId: nextStarterId,
+      turnCount: 1,
+      status: 'playing',
+      winnerSymbol: '',
+      winnerName: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// SOS Online Multiplayer Rooms (Login-free by 6-char room code)
+// ============================================================================
+
+export async function createSosRoom(
+  playerId: string,
+  gridSize: SosGridSize,
+  rawName: string
+): Promise<string> {
+  const hostName = sanitizeDisplayName(rawName, 'Player 1');
+  const code = generateRoomCode();
+  const path = `sosRooms/${code}`;
+
+  try {
+    await setDoc(doc(db, 'sosRooms', code), {
+      code,
+      hostId: playerId,
+      guestId: '',
+      hostName,
+      guestName: '',
+      status: 'waiting',
+      gridSize,
+      board: '.'.repeat(gridSize * gridSize),
+      hostScore: 0,
+      guestScore: 0,
+      scoredLines: '',
+      activePlayerId: playerId,
+      turnCount: 1,
+      winnerSymbol: '',
+      winnerName: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function joinSosRoom(
+  playerId: string,
+  rawCode: string,
+  rawName: string
+): Promise<string> {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 6) {
+    throw new Error('Room code must be 6 letters or numbers.');
+  }
+
+  const path = `sosRooms/${code}`;
+  const roomRef = doc(db, 'sosRooms', code);
+
+  let snap;
+  try {
+    snap = await getDoc(roomRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    throw new Error(`No SOS room found with code ${code}.`);
+  }
+
+  const room = snap.data() as SosRoomDoc;
+  if (room.hostId === playerId || room.guestId === playerId) {
+    return code;
+  }
+  if (room.status !== 'waiting' || room.guestId !== '') {
+    throw new Error('That SOS room is already full.');
+  }
+
+  const guestName = sanitizeDisplayName(rawName, 'Player 2');
+  try {
+    await updateDoc(roomRef, {
+      guestId: playerId,
+      guestName,
+      status: 'playing',
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function commitSosMove(params: {
+  roomCode: string;
+  board: string;
+  hostScore: number;
+  guestScore: number;
+  scoredLines: string;
+  activePlayerId: string;
+  turnCount: number;
+  status: 'playing' | 'finished';
+  winnerSymbol: '' | 'HOST' | 'GUEST' | 'DRAW';
+  winnerName: string;
+}): Promise<void> {
+  const path = `sosRooms/${params.roomCode}`;
+  try {
+    await updateDoc(doc(db, 'sosRooms', params.roomCode), {
+      board: params.board,
+      hostScore: params.hostScore,
+      guestScore: params.guestScore,
+      scoredLines: params.scoredLines.slice(0, 700),
+      activePlayerId: params.activePlayerId,
+      turnCount: params.turnCount,
+      status: params.status,
+      winnerSymbol: params.winnerSymbol,
+      winnerName: params.winnerName.slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeToSosRoom(
+  roomCode: string,
+  onRoom: (room: SosRoomDoc | null) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `sosRooms/${roomCode}`;
+  return onSnapshot(
+    doc(db, 'sosRooms', roomCode),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onRoom(null);
+        return;
+      }
+      const data = snapshot.data() as SosRoomDoc & { updatedAt?: Timestamp };
+      onRoom({
+        ...data,
+        updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+  );
+}
+
+export async function leaveSosRoom(params: {
+  room: SosRoomDoc;
+  playerId: string;
+}): Promise<void> {
+  const { room, playerId } = params;
+  if (room.status === 'finished') return;
+  const roomRef = doc(db, 'sosRooms', room.code);
+
+  try {
+    if (room.status === 'waiting') {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'DRAW',
+          winnerName: 'Room Closed',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    if (room.status === 'playing' && room.guestId) {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'GUEST',
+          winnerName: (room.guestName || 'Guest').slice(0, 24),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (playerId === room.guestId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'HOST',
+          winnerName: (room.hostName || 'Host').slice(0, 24),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal during exit
+  }
+}
+
+export async function claimSosTimeoutWin(params: {
+  room: SosRoomDoc;
+  winnerPlayerId: string;
+}): Promise<void> {
+  const { room, winnerPlayerId } = params;
+  if (
+    room.status !== 'playing' ||
+    !room.guestId ||
+    room.activePlayerId === winnerPlayerId
+  ) {
+    return;
+  }
+
+  const isHostWinner = winnerPlayerId === room.hostId;
+  const isGuestWinner = winnerPlayerId === room.guestId;
+  if (!isHostWinner && !isGuestWinner) return;
+
+  const path = `sosRooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'sosRooms', room.code), {
+      status: 'finished',
+      winnerSymbol: isHostWinner ? 'HOST' : 'GUEST',
+      winnerName: (isHostWinner ? room.hostName : room.guestName).slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rematchSosRoom(room: SosRoomDoc): Promise<void> {
+  if (room.status !== 'finished' || !room.guestId || room.winnerName === 'Room Closed') {
+    return;
+  }
+  const nextStarterId = room.winnerSymbol === 'HOST' ? room.guestId : room.hostId;
+  const path = `sosRooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'sosRooms', room.code), {
+      board: '.'.repeat(room.gridSize * room.gridSize),
+      hostScore: 0,
+      guestScore: 0,
+      scoredLines: '',
+      activePlayerId: nextStarterId,
+      turnCount: 1,
+      status: 'playing',
+      winnerSymbol: '',
+      winnerName: '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// Rock Paper Scissors Online Multiplayer Rooms (Login-free by 6-char room code)
+// ============================================================================
+
+export async function createRpsRoom(
+  playerId: string,
+  targetWins: RpsTargetWins,
+  rawName: string
+): Promise<string> {
+  const hostName = sanitizeDisplayName(rawName, 'Player 1');
+  const code = generateRoomCode();
+  const path = `rpsRooms/${code}`;
+
+  try {
+    await setDoc(doc(db, 'rpsRooms', code), {
+      code,
+      hostId: playerId,
+      guestId: '',
+      hostName,
+      guestName: '',
+      status: 'waiting',
+      targetWins,
+      round: 1,
+      hostScore: 0,
+      guestScore: 0,
+      hostMove: '',
+      guestMove: '',
+      lastHostMove: '',
+      lastGuestMove: '',
+      lastRoundWinner: '',
+      winnerSymbol: '',
+      winnerName: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function joinRpsRoom(
+  playerId: string,
+  rawCode: string,
+  rawName: string
+): Promise<string> {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 6) {
+    throw new Error('Room code must be 6 letters or numbers.');
+  }
+
+  const path = `rpsRooms/${code}`;
+  const roomRef = doc(db, 'rpsRooms', code);
+
+  let snap;
+  try {
+    snap = await getDoc(roomRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    throw new Error(`No Rock Paper Scissors room found with code ${code}.`);
+  }
+
+  const room = snap.data() as RpsRoomDoc;
+  if (room.hostId === playerId || room.guestId === playerId) {
+    return code;
+  }
+  if (room.status !== 'waiting' || room.guestId !== '') {
+    throw new Error('That RPS room is already full.');
+  }
+
+  const guestName = sanitizeDisplayName(rawName, 'Player 2');
+  try {
+    await updateDoc(roomRef, {
+      guestId: playerId,
+      guestName,
+      status: 'playing',
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+function resolveRpsRound(host: RpsChoice, guest: RpsChoice): 'HOST' | 'GUEST' | 'DRAW' {
+  if (host === guest) return 'DRAW';
+  if (
+    (host === 'rock' && guest === 'scissors') ||
+    (host === 'paper' && guest === 'rock') ||
+    (host === 'scissors' && guest === 'paper')
+  ) {
+    return 'HOST';
+  }
+  return 'GUEST';
+}
+
+export async function submitRpsMove(params: {
+  roomCode: string;
+  playerId: string;
+  choice: RpsChoice;
+}): Promise<void> {
+  const path = `rpsRooms/${params.roomCode}`;
+  const roomRef = doc(db, 'rpsRooms', params.roomCode);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(roomRef);
+      if (!snap.exists()) {
+        throw new Error('RPS room no longer exists.');
+      }
+      const room = snap.data() as RpsRoomDoc;
+      if (room.status !== 'playing' || !room.guestId) {
+        return;
+      }
+
+      const isHost = params.playerId === room.hostId;
+      const isGuest = params.playerId === room.guestId;
+      if (!isHost && !isGuest) return;
+
+      if (isHost && room.hostMove) return;
+      if (isGuest && room.guestMove) return;
+
+      const nextHostMove = isHost ? params.choice : room.hostMove;
+      const nextGuestMove = isGuest ? params.choice : room.guestMove;
+
+      if (nextHostMove && nextGuestMove) {
+        const roundWinner = resolveRpsRound(nextHostMove, nextGuestMove);
+        const nextHostScore = room.hostScore + (roundWinner === 'HOST' ? 1 : 0);
+        const nextGuestScore = room.guestScore + (roundWinner === 'GUEST' ? 1 : 0);
+        const hostWonMatch = nextHostScore >= room.targetWins;
+        const guestWonMatch = nextGuestScore >= room.targetWins;
+        const finished = hostWonMatch || guestWonMatch;
+
+        tx.update(roomRef, {
+          round: finished ? room.round : room.round + 1,
+          hostScore: nextHostScore,
+          guestScore: nextGuestScore,
+          hostMove: '',
+          guestMove: '',
+          lastHostMove: nextHostMove,
+          lastGuestMove: nextGuestMove,
+          lastRoundWinner: roundWinner,
+          status: finished ? 'finished' : 'playing',
+          winnerSymbol: hostWonMatch ? 'HOST' : guestWonMatch ? 'GUEST' : '',
+          winnerName: hostWonMatch
+            ? room.hostName.slice(0, 24)
+            : guestWonMatch
+              ? room.guestName.slice(0, 24)
+              : '',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        tx.update(roomRef, {
+          ...(isHost ? { hostMove: params.choice } : { guestMove: params.choice }),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeToRpsRoom(
+  roomCode: string,
+  onRoom: (room: RpsRoomDoc | null) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `rpsRooms/${roomCode}`;
+  return onSnapshot(
+    doc(db, 'rpsRooms', roomCode),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onRoom(null);
+        return;
+      }
+      const data = snapshot.data() as RpsRoomDoc & { updatedAt?: Timestamp };
+      onRoom({
+        ...data,
+        updatedAtMs: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
+      });
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+  );
+}
+
+export async function leaveRpsRoom(params: {
+  room: RpsRoomDoc;
+  playerId: string;
+}): Promise<void> {
+  const { room, playerId } = params;
+  if (room.status === 'finished') return;
+  const roomRef = doc(db, 'rpsRooms', room.code);
+
+  try {
+    if (room.status === 'waiting') {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: '',
+          winnerName: 'Room Closed',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return;
+    }
+
+    if (room.status === 'playing' && room.guestId) {
+      if (playerId === room.hostId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'GUEST',
+          winnerName: (room.guestName || 'Guest').slice(0, 24),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (playerId === room.guestId) {
+        await updateDoc(roomRef, {
+          status: 'finished',
+          winnerSymbol: 'HOST',
+          winnerName: (room.hostName || 'Host').slice(0, 24),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  } catch {
+    // Non-fatal during exit
+  }
+}
+
+export async function claimRpsTimeoutWin(params: {
+  room: RpsRoomDoc;
+  winnerPlayerId: string;
+}): Promise<void> {
+  const { room, winnerPlayerId } = params;
+  if (room.status !== 'playing' || !room.guestId) return;
+
+  const isHostWinner = winnerPlayerId === room.hostId;
+  const isGuestWinner = winnerPlayerId === room.guestId;
+  if (!isHostWinner && !isGuestWinner) return;
+
+  // Only award timeout if winner locked in their move and opponent stalled
+  if (isHostWinner && (!room.hostMove || room.guestMove)) return;
+  if (isGuestWinner && (!room.guestMove || room.hostMove)) return;
+
+  const path = `rpsRooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'rpsRooms', room.code), {
+      status: 'finished',
+      winnerSymbol: isHostWinner ? 'HOST' : 'GUEST',
+      winnerName: (isHostWinner ? room.hostName : room.guestName).slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function rematchRpsRoom(room: RpsRoomDoc): Promise<void> {
+  if (room.status !== 'finished' || !room.guestId || room.winnerName === 'Room Closed') {
+    return;
+  }
+  const path = `rpsRooms/${room.code}`;
+  try {
+    await updateDoc(doc(db, 'rpsRooms', room.code), {
+      round: 1,
+      hostScore: 0,
+      guestScore: 0,
+      hostMove: '',
+      guestMove: '',
+      lastHostMove: '',
+      lastGuestMove: '',
+      lastRoundWinner: '',
+      status: 'playing',
+      winnerSymbol: '',
+      winnerName: '',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

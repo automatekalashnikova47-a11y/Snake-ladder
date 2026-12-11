@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Play, Dice5, Grid3X3, ArrowRight, Search, X } from 'lucide-react';
+import { Play, Dice5, Grid3X3, ArrowRight, Search, X, Type, Hand } from 'lucide-react';
 import { PortalView } from '../types/game';
 import { soundEngine } from '../utils/sound';
 
@@ -49,6 +49,34 @@ const GAMES_CATALOG: GameCatalogItem[] = [
     fallbackGradient: 'from-rose-500 to-blue-600',
     keywords: 'xox tic tac toe bolt infinite 3x3 bot online multiplayer xo',
   },
+  {
+    id: 'sos',
+    title: 'SOS Strategy',
+    meta: '1–2 Players · 5×5 & 6×6 Grids · Bonus Turn Scoring',
+    description:
+      'Place S or O on any square to complete SOS lines in any direction. Score points and earn bonus turns!',
+    ctaLabel: 'Play SOS',
+    ctaClass:
+      'bg-amber-500 hover:bg-amber-600 text-white shadow-[0_4px_0_#B45309] active:shadow-[0_2px_0_#B45309]',
+    imageSrc: './src/assets/images/cover_sos_arena_1797002882357.jpg',
+    imageAlt: 'SOS letter grid strategy game artwork',
+    fallbackGradient: 'from-amber-400 to-rose-500',
+    keywords: 'sos strategy letters grid 5x5 6x6 bot online multiplayer',
+  },
+  {
+    id: 'rps',
+    title: 'Rock Paper Scissors',
+    meta: '1–2 Players · Secret Blind Pick · First to 3 or 5',
+    description:
+      'Outsmart bots, duel friends with secret pass-and-play, or clash simultaneously online with instant rematches.',
+    ctaLabel: 'Play RPS',
+    ctaClass:
+      'bg-violet-600 hover:bg-violet-700 text-white shadow-[0_4px_0_#5B21B6] active:shadow-[0_2px_0_#5B21B6]',
+    imageSrc: './src/assets/images/cover_rps_duel_1797002883558.jpg',
+    imageAlt: 'Rock Paper Scissors arcade duel artwork',
+    fallbackGradient: 'from-violet-500 to-blue-600',
+    keywords: 'rock paper scissors rps duel hand clash bot online multiplayer',
+  },
 ];
 
 export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
@@ -91,7 +119,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search games (Snakes, XOX, Bolt...)"
+            placeholder="Search games (Snakes, XOX, SOS, RPS...)"
             aria-label="Search games"
             className="w-full min-h-[44px] rounded-2xl bg-white pl-10 pr-10 py-2 text-sm font-semibold text-slate-900 placeholder:text-slate-400 border border-[#D7E3F4] shadow-[0_3px_0_#D7E3F4] focus:outline-none focus:border-[#0066FF]"
           />
@@ -115,7 +143,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
             No games matched &ldquo;{searchQuery.trim()}&rdquo;
           </p>
           <p className="text-sm text-slate-500">
-            Try searching for Snakes &amp; Ladders or XOX.
+            Try searching for Snakes, XOX, SOS, or Rock Paper Scissors.
           </p>
           <button
             type="button"
@@ -158,8 +186,12 @@ export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
                     <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-white">
                       {game.id === 'snakes' ? (
                         <Dice5 className="w-16 h-16" />
-                      ) : (
+                      ) : game.id === 'xox' ? (
                         <Grid3X3 className="w-16 h-16" />
+                      ) : game.id === 'sos' ? (
+                        <Type className="w-16 h-16" />
+                      ) : (
+                        <Hand className="w-16 h-16" />
                       )}
                       <span className="font-bold text-lg">{game.title}</span>
                     </div>

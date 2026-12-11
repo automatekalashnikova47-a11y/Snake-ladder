@@ -182,6 +182,7 @@ interface VictoryModalProps {
   players: PlayerState[];
   totalTurns: number;
   isOnline: boolean;
+  canRematchOnline?: boolean;
   authUser: FirebaseUser | null;
   historySaved: boolean;
   onGoogleSignInAndSave: () => void;
@@ -196,6 +197,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   players,
   totalTurns,
   isOnline,
+  canRematchOnline = false,
   authUser,
   historySaved,
   onGoogleSignInAndSave,
@@ -310,7 +312,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             onClick={onPlayAgain}
             className="flex-1 min-h-[46px] px-4 py-2.5 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-extrabold text-sm whitespace-nowrap shadow-[0_4px_0_#0044AA] transition-all cursor-pointer"
           >
-            {isOnline ? 'New Room' : 'Play Again'}
+            {isOnline && !canRematchOnline ? 'New Room' : 'Play Again'}
           </button>
         </div>
       </div>
@@ -331,6 +333,8 @@ interface MatchHistoryModalProps {
 function formatGameLabel(preset: MatchHistoryRecord['boardPreset']): string {
   if (preset === 'xox_bolt') return 'XOX · Bolt';
   if (preset === 'xox_classic') return 'XOX · Classic';
+  if (preset === 'sos') return 'SOS Strategy';
+  if (preset === 'rps') return 'Rock Paper Scissors';
   if (preset === 'wild') return 'Snakes · Wild';
   return 'Snakes · Classic';
 }
@@ -382,7 +386,7 @@ export const MatchHistoryModal: React.FC<MatchHistoryModalProps> = ({
         {!authUser ? (
           <div className="flex flex-col gap-4 py-2">
             <p className="text-sm text-slate-600 leading-relaxed">
-              Playing solo or online multiplayer never requires an account. Sign in only if you want your Snakes &amp; Ladders and XOX wins and losses saved across sessions.
+              Playing solo or online multiplayer never requires an account. Sign in only if you want your arcade wins and losses saved across sessions.
             </p>
             {error && (
               <p className="text-xs text-rose-700 bg-rose-50 px-3 py-2 rounded-lg border border-rose-200">
@@ -447,6 +451,7 @@ export const MatchHistoryModal: React.FC<MatchHistoryModalProps> = ({
               ) : (
                 records.map((rec) => {
                   const isXox = rec.boardPreset === 'xox_classic' || rec.boardPreset === 'xox_bolt';
+                  const isSosOrRps = rec.boardPreset === 'sos' || rec.boardPreset === 'rps';
                   return (
                     <div
                       key={rec.id}
@@ -471,8 +476,14 @@ export const MatchHistoryModal: React.FC<MatchHistoryModalProps> = ({
                         </p>
                       </div>
                       <div className="text-right shrink-0 font-mono text-xs tabular-nums text-slate-600">
-                        <span>{isXox ? `${rec.rolls} moves` : `Sq ${rec.finalPosition}`}</span>
-                        {!isXox && (
+                        <span>
+                          {isXox
+                            ? `${rec.rolls} moves`
+                            : isSosOrRps
+                              ? `${rec.laddersClimbed}–${rec.snakesBitten}`
+                              : `Sq ${rec.finalPosition}`}
+                        </span>
+                        {!isXox && !isSosOrRps && (
                           <span className="block text-[10px] text-slate-400">
                             {rec.rolls} rolls
                           </span>

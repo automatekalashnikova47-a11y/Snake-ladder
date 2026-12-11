@@ -134,6 +134,74 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSosRoom(data, roomId) {
+      return data.keys().hasAll([
+          'code', 'hostId', 'guestId', 'hostName', 'guestName',
+          'status', 'gridSize', 'board', 'hostScore', 'guestScore',
+          'scoredLines', 'activePlayerId', 'turnCount', 'winnerSymbol',
+          'winnerName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostId', 'guestId', 'hostName', 'guestName',
+          'status', 'gridSize', 'board', 'hostScore', 'guestScore',
+          'scoredLines', 'activePlayerId', 'turnCount', 'winnerSymbol',
+          'winnerName', 'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == roomId && isValidRoomId(data.code)
+        && data.hostId is string && isValidId(data.hostId)
+        && data.guestId is string && data.guestId.size() <= 128 && (data.guestId == '' || isValidId(data.guestId))
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
+        && data.guestName is string && data.guestName.size() <= 24
+        && data.status in ['waiting', 'playing', 'finished']
+        && data.gridSize in [5, 6]
+        && data.board is string && data.board.size() == data.gridSize * data.gridSize && data.board.matches('^[SO.]{25,36}$')
+        && data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 64
+        && data.guestScore is int && data.guestScore >= 0 && data.guestScore <= 64
+        && data.scoredLines is string && data.scoredLines.size() <= 700 && data.scoredLines.matches('^[0-9,|]*$')
+        && data.activePlayerId is string && isValidId(data.activePlayerId)
+        && data.turnCount is int && data.turnCount >= 1 && data.turnCount <= 100
+        && data.winnerSymbol in ['', 'HOST', 'GUEST', 'DRAW']
+        && data.winnerName is string && data.winnerName.size() <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRpsRoom(data, roomId) {
+      return data.keys().hasAll([
+          'code', 'hostId', 'guestId', 'hostName', 'guestName',
+          'status', 'targetWins', 'round', 'hostScore', 'guestScore',
+          'hostMove', 'guestMove', 'lastHostMove', 'lastGuestMove',
+          'lastRoundWinner', 'winnerSymbol', 'winnerName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostId', 'guestId', 'hostName', 'guestName',
+          'status', 'targetWins', 'round', 'hostScore', 'guestScore',
+          'hostMove', 'guestMove', 'lastHostMove', 'lastGuestMove',
+          'lastRoundWinner', 'winnerSymbol', 'winnerName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.code is string && data.code == roomId && isValidRoomId(data.code)
+        && data.hostId is string && isValidId(data.hostId)
+        && data.guestId is string && data.guestId.size() <= 128 && (data.guestId == '' || isValidId(data.guestId))
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
+        && data.guestName is string && data.guestName.size() <= 24
+        && data.status in ['waiting', 'playing', 'finished']
+        && data.targetWins in [3, 5]
+        && data.round is int && data.round >= 1 && data.round <= 50
+        && data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 10
+        && data.guestScore is int && data.guestScore >= 0 && data.guestScore <= 10
+        && data.hostMove in ['', 'rock', 'paper', 'scissors']
+        && data.guestMove in ['', 'rock', 'paper', 'scissors']
+        && data.lastHostMove in ['', 'rock', 'paper', 'scissors']
+        && data.lastGuestMove in ['', 'rock', 'paper', 'scissors']
+        && data.lastRoundWinner in ['', 'HOST', 'GUEST', 'DRAW']
+        && data.winnerSymbol in ['', 'HOST', 'GUEST']
+        && data.winnerName is string && data.winnerName.size() <= 24
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidMatchHistory(data, userId) {
       return data.keys().hasAll([
           'userId', 'mode', 'boardPreset', 'outcome', 'winnerName',
@@ -147,7 +215,7 @@ service cloud.firestore {
         ])
         && data.userId is string && data.userId == userId && isValidId(data.userId)
         && data.mode in ['local', 'online']
-        && data.boardPreset in ['classic', 'wild', 'xox_classic', 'xox_bolt']
+        && data.boardPreset in ['classic', 'wild', 'xox_classic', 'xox_bolt', 'sos', 'rps']
         && data.outcome in ['win', 'loss']
         && data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 32
         && data.finalPosition is int && data.finalPosition >= 0 && data.finalPosition <= 100
@@ -178,7 +246,7 @@ service cloud.firestore {
 
       allow update: if isValidRoomId(roomId)
         && isValidRoom(incoming(), roomId)
-        && existing().status != 'finished'
+        && existing().winnerName != 'Room Closed'
         && incoming().code == existing().code
         && incoming().hostId == existing().hostId
         && incoming().boardPreset == existing().boardPreset
@@ -265,6 +333,21 @@ service cloud.firestore {
               'lastActionId', 'status', 'winnerId', 'winnerName', 'updatedAt'
             ])
           )
+          // Action 7: Play Again (rematch in same room after finish)
+          || (
+            existing().status == 'finished'
+            && existing().playerIds.size() >= 2
+            && incoming().status == 'playing'
+            && incoming().activePlayerId in existing().playerIds
+            && incoming().turnCount == 1
+            && incoming().lastRoll == 6
+            && incoming().winnerId == ''
+            && incoming().winnerName == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'activePlayerId', 'turnCount', 'lastRoll',
+              'lastMoveSummary', 'lastActionId', 'winnerId', 'winnerName', 'updatedAt'
+            ])
+          )
         );
 
       allow delete: if false;
@@ -307,6 +390,23 @@ service cloud.firestore {
               && getRoom(roomId).data.status != 'finished'
               && incoming().diff(existing()).affectedKeys().hasOnly(['lastEmote', 'lastEmoteAt', 'updatedAt'])
             )
+            // Atomic batch rematch reset
+            || (
+              getRoom(roomId).data.status == 'finished'
+              && getRoomAfter(roomId).data.status == 'playing'
+              && getRoomAfter(roomId).data.turnCount == 1
+              && playerId in getRoom(roomId).data.playerIds
+              && incoming().position == 1
+              && incoming().hasShield == false
+              && incoming().rolls == 0
+              && incoming().laddersClimbed == 0
+              && incoming().snakesBitten == 0
+              && incoming().sixesRolled == 0
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'position', 'hasShield', 'rolls', 'laddersClimbed',
+                'snakesBitten', 'sixesRolled', 'updatedAt'
+              ])
+            )
           );
 
         allow delete: if false;
@@ -335,7 +435,7 @@ service cloud.firestore {
 
       allow update: if isValidRoomId(roomId)
         && isValidXoxRoom(incoming(), roomId)
-        && existing().status != 'finished'
+        && existing().winnerName != 'Room Closed'
         && incoming().code == existing().code
         && incoming().hostId == existing().hostId
         && incoming().hostName == existing().hostName
@@ -403,6 +503,265 @@ service cloud.firestore {
             && incoming().winnerSymbol in ['X', 'O']
             && incoming().winnerName.size() >= 1
             && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 5: Play Again (rematch in same XOX room after finish)
+          || (
+            existing().status == 'finished'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().board == '.........'
+            && incoming().xQueue == ''
+            && incoming().oQueue == ''
+            && incoming().activePlayerId in [existing().hostId, existing().guestId]
+            && incoming().turnCount == 1
+            && incoming().status == 'playing'
+            && incoming().winnerSymbol == ''
+            && incoming().winnerName == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'board', 'xQueue', 'oQueue', 'activePlayerId', 'turnCount',
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Online SOS multiplayer rooms (login-free by 6-char room code)
+    match /sosRooms/{roomId} {
+      allow get: if isValidRoomId(roomId);
+      allow list: if false;
+
+      allow create: if isValidRoomId(roomId)
+        && isValidSosRoom(incoming(), roomId)
+        && incoming().status == 'waiting'
+        && incoming().guestId == ''
+        && incoming().guestName == ''
+        && incoming().hostScore == 0
+        && incoming().guestScore == 0
+        && incoming().board.matches('^\\.{25,36}$')
+        && incoming().scoredLines == ''
+        && incoming().activePlayerId == incoming().hostId
+        && incoming().turnCount == 1
+        && incoming().winnerSymbol == ''
+        && incoming().winnerName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidRoomId(roomId)
+        && isValidSosRoom(incoming(), roomId)
+        && existing().winnerName != 'Room Closed'
+        && incoming().code == existing().code
+        && incoming().hostId == existing().hostId
+        && incoming().hostName == existing().hostName
+        && incoming().gridSize == existing().gridSize
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Guest joins waiting SOS room
+          (
+            existing().status == 'waiting'
+            && existing().guestId == ''
+            && incoming().guestId != ''
+            && incoming().guestId != existing().hostId
+            && incoming().guestName.size() >= 1
+            && incoming().status == 'playing'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestId', 'guestName', 'status', 'updatedAt'
+            ])
+          )
+          // Action 2: Place S or O during active SOS match
+          || (
+            existing().status == 'playing'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().activePlayerId in [existing().hostId, existing().guestId]
+            && (
+              (incoming().status == 'playing' && incoming().winnerSymbol == '' && incoming().winnerName == '')
+              || (incoming().status == 'finished' && incoming().winnerSymbol in ['HOST', 'GUEST', 'DRAW'] && incoming().winnerName.size() >= 1)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'board', 'hostScore', 'guestScore', 'scoredLines',
+              'activePlayerId', 'turnCount', 'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 3: Host closes waiting SOS room
+          || (
+            existing().status == 'waiting'
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().board == existing().board
+            && incoming().hostScore == existing().hostScore
+            && incoming().guestScore == existing().guestScore
+            && incoming().scoredLines == existing().scoredLines
+            && incoming().activePlayerId == existing().activePlayerId
+            && incoming().turnCount == existing().turnCount
+            && incoming().status == 'finished'
+            && incoming().winnerSymbol == 'DRAW'
+            && incoming().winnerName == 'Room Closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 4: Forfeit or turn timeout in active SOS match
+          || (
+            existing().status == 'playing'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().board == existing().board
+            && incoming().hostScore == existing().hostScore
+            && incoming().guestScore == existing().guestScore
+            && incoming().scoredLines == existing().scoredLines
+            && incoming().activePlayerId == existing().activePlayerId
+            && incoming().turnCount == existing().turnCount
+            && incoming().status == 'finished'
+            && incoming().winnerSymbol in ['HOST', 'GUEST']
+            && incoming().winnerName.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 5: Play Again (rematch in same SOS room after finish)
+          || (
+            existing().status == 'finished'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().hostScore == 0
+            && incoming().guestScore == 0
+            && incoming().board.matches('^\\.{25,36}$')
+            && incoming().scoredLines == ''
+            && incoming().activePlayerId in [existing().hostId, existing().guestId]
+            && incoming().turnCount == 1
+            && incoming().status == 'playing'
+            && incoming().winnerSymbol == ''
+            && incoming().winnerName == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'board', 'hostScore', 'guestScore', 'scoredLines',
+              'activePlayerId', 'turnCount', 'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Online Rock Paper Scissors multiplayer rooms (login-free by 6-char room code)
+    match /rpsRooms/{roomId} {
+      allow get: if isValidRoomId(roomId);
+      allow list: if false;
+
+      allow create: if isValidRoomId(roomId)
+        && isValidRpsRoom(incoming(), roomId)
+        && incoming().status == 'waiting'
+        && incoming().guestId == ''
+        && incoming().guestName == ''
+        && incoming().round == 1
+        && incoming().hostScore == 0
+        && incoming().guestScore == 0
+        && incoming().hostMove == ''
+        && incoming().guestMove == ''
+        && incoming().lastHostMove == ''
+        && incoming().lastGuestMove == ''
+        && incoming().lastRoundWinner == ''
+        && incoming().winnerSymbol == ''
+        && incoming().winnerName == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidRoomId(roomId)
+        && isValidRpsRoom(incoming(), roomId)
+        && existing().winnerName != 'Room Closed'
+        && incoming().code == existing().code
+        && incoming().hostId == existing().hostId
+        && incoming().hostName == existing().hostName
+        && incoming().targetWins == existing().targetWins
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Guest joins waiting RPS room
+          (
+            existing().status == 'waiting'
+            && existing().guestId == ''
+            && incoming().guestId != ''
+            && incoming().guestId != existing().hostId
+            && incoming().guestName.size() >= 1
+            && incoming().status == 'playing'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'guestId', 'guestName', 'status', 'updatedAt'
+            ])
+          )
+          // Action 2: Submit move or resolve round during active RPS match
+          || (
+            existing().status == 'playing'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && (
+              (incoming().status == 'playing' && incoming().winnerSymbol == '' && incoming().winnerName == '')
+              || (incoming().status == 'finished' && incoming().winnerSymbol in ['HOST', 'GUEST'] && incoming().winnerName.size() >= 1)
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'round', 'hostScore', 'guestScore', 'hostMove', 'guestMove',
+              'lastHostMove', 'lastGuestMove', 'lastRoundWinner',
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 3: Host closes waiting RPS room
+          || (
+            existing().status == 'waiting'
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().round == existing().round
+            && incoming().hostScore == existing().hostScore
+            && incoming().guestScore == existing().guestScore
+            && incoming().hostMove == existing().hostMove
+            && incoming().guestMove == existing().guestMove
+            && incoming().status == 'finished'
+            && incoming().winnerSymbol == ''
+            && incoming().winnerName == 'Room Closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 4: Forfeit or round timeout finishes active RPS match
+          || (
+            existing().status == 'playing'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().status == 'finished'
+            && incoming().winnerSymbol in ['HOST', 'GUEST']
+            && incoming().winnerName.size() >= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'winnerSymbol', 'winnerName', 'updatedAt'
+            ])
+          )
+          // Action 5: Play Again (rematch in same RPS room after finish)
+          || (
+            existing().status == 'finished'
+            && existing().guestId != ''
+            && incoming().guestId == existing().guestId
+            && incoming().guestName == existing().guestName
+            && incoming().round == 1
+            && incoming().hostScore == 0
+            && incoming().guestScore == 0
+            && incoming().hostMove == ''
+            && incoming().guestMove == ''
+            && incoming().lastHostMove == ''
+            && incoming().lastGuestMove == ''
+            && incoming().lastRoundWinner == ''
+            && incoming().status == 'playing'
+            && incoming().winnerSymbol == ''
+            && incoming().winnerName == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'round', 'hostScore', 'guestScore', 'hostMove', 'guestMove',
+              'lastHostMove', 'lastGuestMove', 'lastRoundWinner',
               'status', 'winnerSymbol', 'winnerName', 'updatedAt'
             ])
           )

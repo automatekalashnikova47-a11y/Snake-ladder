@@ -1,4 +1,4 @@
-export type PortalView = 'home' | 'snakes' | 'xox';
+export type PortalView = 'home' | 'snakes' | 'xox' | 'sos' | 'rps';
 
 export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
@@ -153,7 +153,69 @@ export interface XoxRoomDoc {
   updatedAtMs?: number;
 }
 
-export type HistoryBoardPreset = 'classic' | 'wild' | 'xox_classic' | 'xox_bolt';
+export type SosGridSize = 5 | 6;
+export type SosLetter = 'S' | 'O';
+export type SosCell = '' | 'S' | 'O';
+export type SosPlayMode = 'bot' | 'local' | 'online';
+
+export interface SosLine {
+  owner: 1 | 2;
+  a: number;
+  b: number;
+  c: number;
+}
+
+export interface SosRoomDoc {
+  code: string;
+  hostId: string;
+  guestId: string;
+  hostName: string;
+  guestName: string;
+  status: 'waiting' | 'playing' | 'finished';
+  gridSize: SosGridSize;
+  board: string;
+  hostScore: number;
+  guestScore: number;
+  scoredLines: string;
+  activePlayerId: string;
+  turnCount: number;
+  winnerSymbol: '' | 'HOST' | 'GUEST' | 'DRAW';
+  winnerName: string;
+  updatedAtMs?: number;
+}
+
+export type RpsChoice = 'rock' | 'paper' | 'scissors';
+export type RpsPlayMode = 'bot' | 'local' | 'online';
+export type RpsTargetWins = 3 | 5;
+
+export interface RpsRoomDoc {
+  code: string;
+  hostId: string;
+  guestId: string;
+  hostName: string;
+  guestName: string;
+  status: 'waiting' | 'playing' | 'finished';
+  targetWins: RpsTargetWins;
+  round: number;
+  hostScore: number;
+  guestScore: number;
+  hostMove: '' | RpsChoice;
+  guestMove: '' | RpsChoice;
+  lastHostMove: '' | RpsChoice;
+  lastGuestMove: '' | RpsChoice;
+  lastRoundWinner: '' | 'HOST' | 'GUEST' | 'DRAW';
+  winnerSymbol: '' | 'HOST' | 'GUEST';
+  winnerName: string;
+  updatedAtMs?: number;
+}
+
+export type HistoryBoardPreset =
+  | 'classic'
+  | 'wild'
+  | 'xox_classic'
+  | 'xox_bolt'
+  | 'sos'
+  | 'rps';
 
 export interface MatchHistoryRecord {
   id: string;

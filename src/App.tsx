@@ -20,6 +20,8 @@ import {
   VictoryModal,
 } from './components/Modals';
 import { PortalHome } from './components/PortalHome';
+import { RpsGame } from './components/RpsGame';
+import { SosGame } from './components/SosGame';
 import { TitleScreen } from './components/TitleScreen';
 import { TokenIcon } from './components/TokenIcon';
 import { XoxGame } from './components/XoxGame';
@@ -40,6 +42,7 @@ import {
   joinOnlineRoom,
   leaveOnlineRoom,
   loadUserMatchHistory,
+  rematchOnlineRoom,
   saveUserMatchHistory,
   sendOnlineEmote,
   skipInactiveOnlineTurn,
@@ -149,6 +152,8 @@ export default function App() {
   const [onlineName, setOnlineName] = useState('Guest Player');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [xoxInitialCode, setXoxInitialCode] = useState('');
+  const [sosInitialCode, setSosInitialCode] = useState('');
+  const [rpsInitialCode, setRpsInitialCode] = useState('');
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [onlinePlayers, setOnlinePlayers] = useState<OnlineRoomPlayerDoc[]>([]);
@@ -195,6 +200,12 @@ export default function App() {
       if (gameParam === 'xox') {
         setPortalView('xox');
         if (cleaned.length === 6) setXoxInitialCode(cleaned);
+      } else if (gameParam === 'sos') {
+        setPortalView('sos');
+        if (cleaned.length === 6) setSosInitialCode(cleaned);
+      } else if (gameParam === 'rps') {
+        setPortalView('rps');
+        if (cleaned.length === 6) setRpsInitialCode(cleaned);
       } else if (cleaned.length === 6) {
         setPortalView('snakes');
         setPlayMode('online');
@@ -258,8 +269,16 @@ export default function App() {
         setDiceValue(room.lastRoll);
         setStatusMessage(room.lastMoveSummary);
 
-        if (room.status === 'playing' && gameStateRef.current === 'TITLE_MENU') {
+        if (
+          room.status === 'playing' &&
+          (gameStateRef.current === 'TITLE_MENU' || gameStateRef.current === 'GAME_OVER')
+        ) {
           lastRemoteActionRef.current = room.lastActionId;
+          savedMatchKeyRef.current = '';
+          skippedTurnKeyRef.current = '';
+          turnInFlightRef.current = false;
+          setIsRolling(false);
+          setIsAnimatingMove(false);
           setMoveLog([]);
           setWinner(null);
           setHistorySaved(false);
@@ -678,7 +697,7 @@ export default function App() {
         setPortalView('home');
         return;
       }
-      if (view === 'xox') {
+      if (view === 'xox' || view === 'sos' || view === 'rps') {
         if (
           portalViewRef.current === 'snakes' &&
           (gameStateRef.current !== 'TITLE_MENU' ||
@@ -686,8 +705,12 @@ export default function App() {
         ) {
           handleQuitToTitle();
         }
-        if (roomCode) setXoxInitialCode(roomCode);
-        setPortalView('xox');
+        if (roomCode) {
+          if (view === 'xox') setXoxInitialCode(roomCode);
+          if (view === 'sos') setSosInitialCode(roomCode);
+          if (view === 'rps') setRpsInitialCode(roomCode);
+        }
+        setPortalView(view);
         return;
       }
       if (roomCode) {
@@ -776,6 +799,24 @@ export default function App() {
     setOnlinePlayers([]);
     setOnlineError(null);
     soundEngine.playUiClick();
+  };
+
+  const handleRematchOnlineSnakes = async () => {
+    if (!onlineRoom || onlineRoom.playerIds.length < 2) {
+      handleQuitToTitle();
+      return;
+    }
+    soundEngine.unlock();
+    soundEngine.playUiClick();
+    setOnlineBusy(true);
+    setOnlineError(null);
+    try {
+      await rematchOnlineRoom({ room: onlineRoom, players: onlinePlayers });
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : 'Failed to start rematch.');
+    } finally {
+      setOnlineBusy(false);
+    }
   };
 
   const handleSendEmote = async (emote: EmoteType) => {
@@ -1411,6 +1452,28 @@ export default function App() {
             >
               XOX
             </button>
+            <button
+              type="button"
+              onClick={() => navigatePortal('sos')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                portalView === 'sos'
+                  ? 'border-[#0066FF] text-[#0066FF]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              SOS
+            </button>
+            <button
+              type="button"
+              onClick={() => navigatePortal('rps')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                portalView === 'rps'
+                  ? 'border-[#0066FF] text-[#0066FF]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              RPS
+            </button>
           </nav>
 
           {/* Zone 3: Single Primary Action */}
@@ -1438,6 +1501,28 @@ export default function App() {
           <XoxGame
             localPlayerId={localPlayerId}
             initialOnlineCode={xoxInitialCode}
+            authUser={authUser}
+            isMuted={isMuted}
+            onToggleMute={toggleMute}
+            onGoogleSignIn={handleGoogleSignIn}
+            onOpenHistory={() => setShowHistoryModal(true)}
+            onBackToPortal={() => navigatePortal('home')}
+          />
+        ) : portalView === 'sos' ? (
+          <SosGame
+            localPlayerId={localPlayerId}
+            initialOnlineCode={sosInitialCode}
+            authUser={authUser}
+            isMuted={isMuted}
+            onToggleMute={toggleMute}
+            onGoogleSignIn={handleGoogleSignIn}
+            onOpenHistory={() => setShowHistoryModal(true)}
+            onBackToPortal={() => navigatePortal('home')}
+          />
+        ) : portalView === 'rps' ? (
+          <RpsGame
+            localPlayerId={localPlayerId}
+            initialOnlineCode={rpsInitialCode}
             authUser={authUser}
             isMuted={isMuted}
             onToggleMute={toggleMute}
@@ -1795,12 +1880,18 @@ export default function App() {
           players={displayPlayers}
           totalTurns={turnCount}
           isOnline={isOnlinePlaying}
+          canRematchOnline={Boolean(
+            isOnlinePlaying &&
+              onlineRoom &&
+              onlineRoom.playerIds.length >= 2 &&
+              onlineRoom.winnerName !== 'Room Closed'
+          )}
           authUser={authUser}
           historySaved={historySaved}
           onGoogleSignInAndSave={handleGoogleSignInAndSave}
           onPlayAgain={() => {
             if (isOnlinePlaying) {
-              handleQuitToTitle();
+              void handleRematchOnlineSnakes();
             } else {
               startNewLocalMatch();
             }

@@ -272,9 +272,214 @@
         "updatedAt"
       ]
     },
+    "SosRoom": {
+      "title": "Online SOS Multiplayer Room",
+      "description": "Shared 5x5 or 6x6 board state for an online login-free SOS match.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"]
+        },
+        "gridSize": {
+          "type": "integer"
+        },
+        "board": {
+          "type": "string",
+          "minLength": 25,
+          "maxLength": 36,
+          "pattern": "^[SO.]{25,36}$"
+        },
+        "hostScore": {
+          "type": "integer"
+        },
+        "guestScore": {
+          "type": "integer"
+        },
+        "scoredLines": {
+          "type": "string",
+          "maxLength": 700,
+          "pattern": "^[0-9,|]*$"
+        },
+        "activePlayerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "turnCount": {
+          "type": "integer"
+        },
+        "winnerSymbol": {
+          "type": "string",
+          "enum": ["", "HOST", "GUEST", "DRAW"]
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "guestId",
+        "hostName",
+        "guestName",
+        "status",
+        "gridSize",
+        "board",
+        "hostScore",
+        "guestScore",
+        "scoredLines",
+        "activePlayerId",
+        "turnCount",
+        "winnerSymbol",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RpsRoom": {
+      "title": "Online Rock Paper Scissors Multiplayer Room",
+      "description": "Shared simultaneous blind-pick showdown room for online Rock Paper Scissors.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"]
+        },
+        "targetWins": {
+          "type": "integer"
+        },
+        "round": {
+          "type": "integer"
+        },
+        "hostScore": {
+          "type": "integer"
+        },
+        "guestScore": {
+          "type": "integer"
+        },
+        "hostMove": {
+          "type": "string",
+          "enum": ["", "rock", "paper", "scissors"]
+        },
+        "guestMove": {
+          "type": "string",
+          "enum": ["", "rock", "paper", "scissors"]
+        },
+        "lastHostMove": {
+          "type": "string",
+          "enum": ["", "rock", "paper", "scissors"]
+        },
+        "lastGuestMove": {
+          "type": "string",
+          "enum": ["", "rock", "paper", "scissors"]
+        },
+        "lastRoundWinner": {
+          "type": "string",
+          "enum": ["", "HOST", "GUEST", "DRAW"]
+        },
+        "winnerSymbol": {
+          "type": "string",
+          "enum": ["", "HOST", "GUEST"]
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "guestId",
+        "hostName",
+        "guestName",
+        "status",
+        "targetWins",
+        "round",
+        "hostScore",
+        "guestScore",
+        "hostMove",
+        "guestMove",
+        "lastHostMove",
+        "lastGuestMove",
+        "lastRoundWinner",
+        "winnerSymbol",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "MatchHistoryEntry": {
       "title": "User Match History Entry",
-      "description": "Saved win or loss record for an authenticated Google user across Snakes & Ladders and XOX.",
+      "description": "Saved win or loss record for an authenticated Google user across Snakes & Ladders, XOX, SOS, and Rock Paper Scissors.",
       "type": "object",
       "properties": {
         "userId": {
@@ -289,7 +494,7 @@
         },
         "boardPreset": {
           "type": "string",
-          "enum": ["classic", "wild", "xox_classic", "xox_bolt"]
+          "enum": ["classic", "wild", "xox_classic", "xox_bolt", "sos", "rps"]
         },
         "outcome": {
           "type": "string",
@@ -352,6 +557,14 @@
     "/xoxRooms/{roomId}": {
       "schema": { "$ref": "#/entities/XoxRoom" },
       "description": "Online multiplayer XOX rooms keyed by 6-character uppercase room code."
+    },
+    "/sosRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/SosRoom" },
+      "description": "Online multiplayer SOS rooms keyed by 6-character uppercase room code."
+    },
+    "/rpsRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/RpsRoom" },
+      "description": "Online multiplayer Rock Paper Scissors rooms keyed by 6-character uppercase room code."
     },
     "/users/{userId}/history/{matchId}": {
       "schema": { "$ref": "#/entities/MatchHistoryEntry" },
