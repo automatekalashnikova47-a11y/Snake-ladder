@@ -153,7 +153,7 @@ export interface XoxRoomDoc {
   updatedAtMs?: number;
 }
 
-export type SosGridSize = 5 | 6;
+export type SosGridSize = 5 | 6 | 10;
 export type SosLetter = 'S' | 'O';
 export type SosCell = '' | 'S' | 'O';
 export type SosPlayMode = 'bot' | 'local' | 'online';

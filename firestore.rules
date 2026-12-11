@@ -153,13 +153,13 @@ service cloud.firestore {
         && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 24
         && data.guestName is string && data.guestName.size() <= 24
         && data.status in ['waiting', 'playing', 'finished']
-        && data.gridSize in [5, 6]
-        && data.board is string && data.board.size() == data.gridSize * data.gridSize && data.board.matches('^[SO.]{25,36}$')
-        && data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 64
-        && data.guestScore is int && data.guestScore >= 0 && data.guestScore <= 64
-        && data.scoredLines is string && data.scoredLines.size() <= 700 && data.scoredLines.matches('^[0-9,|]*$')
+        && data.gridSize in [5, 6, 10]
+        && data.board is string && data.board.size() == data.gridSize * data.gridSize && data.board.matches('^[SO.]{25,100}$')
+        && data.hostScore is int && data.hostScore >= 0 && data.hostScore <= 250
+        && data.guestScore is int && data.guestScore >= 0 && data.guestScore <= 250
+        && data.scoredLines is string && data.scoredLines.size() <= 3200 && data.scoredLines.matches('^[0-9,|]*$')
         && data.activePlayerId is string && isValidId(data.activePlayerId)
-        && data.turnCount is int && data.turnCount >= 1 && data.turnCount <= 100
+        && data.turnCount is int && data.turnCount >= 1 && data.turnCount <= 250
         && data.winnerSymbol in ['', 'HOST', 'GUEST', 'DRAW']
         && data.winnerName is string && data.winnerName.size() <= 24
         && data.createdAt is timestamp
@@ -542,7 +542,7 @@ service cloud.firestore {
         && incoming().guestName == ''
         && incoming().hostScore == 0
         && incoming().guestScore == 0
-        && incoming().board.matches('^\\.{25,36}$')
+        && incoming().board.matches('^\\.{25,100}$')
         && incoming().scoredLines == ''
         && incoming().activePlayerId == incoming().hostId
         && incoming().turnCount == 1
@@ -634,7 +634,7 @@ service cloud.firestore {
             && incoming().guestName == existing().guestName
             && incoming().hostScore == 0
             && incoming().guestScore == 0
-            && incoming().board.matches('^\\.{25,36}$')
+            && incoming().board.matches('^\\.{25,100}$')
             && incoming().scoredLines == ''
             && incoming().activePlayerId in [existing().hostId, existing().guestId]
             && incoming().turnCount == 1

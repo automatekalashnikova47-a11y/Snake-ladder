@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Copy,
+  Flame,
   Globe,
   History,
   LogIn,
@@ -35,6 +36,8 @@ import {
   XoxVariant,
 } from '../types/game';
 import { soundEngine } from '../utils/sound';
+import { ArcadeStreakSummary, getArcadeStreaks, recordArcadeOutcome } from '../utils/streaks';
+import { MatchOutcomeOverlay } from './MatchOutcomeOverlay';
 
 interface XoxGameProps {
   localPlayerId: string;
@@ -247,11 +250,17 @@ export const XoxGame: React.FC<XoxGameProps> = ({
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
 
-  // History persistence state
+  // History & juice state
   const [historySaved, setHistorySaved] = useState(false);
   const [isSubmittingOnlineMove, setIsSubmittingOnlineMove] = useState(false);
   const [turnSecondsLeft, setTurnSecondsLeft] = useState(30);
+  const [lastPlacedCell, setLastPlacedCell] = useState<number | null>(null);
+  const [streakInfo, setStreakInfo] = useState<ArcadeStreakSummary>(() =>
+    getArcadeStreaks()
+  );
+  const [dismissedOutcomeModal, setDismissedOutcomeModal] = useState(false);
   const savedMatchKeyRef = useRef<string>('');
+  const streakMatchKeyRef = useRef<string>('');
   const prevBoardStrRef = useRef<string>('.........');
   const submittingMoveRef = useRef(false);
   const onlineRoomRef = useRef<XoxRoomDoc | null>(null);
@@ -278,12 +287,23 @@ export const XoxGame: React.FC<XoxGameProps> = ({
         if (room.turnCount === 1 && room.status === 'playing' && room.board === '.........') {
           timeoutClaimedForTurnRef.current = '';
           savedMatchKeyRef.current = '';
+          streakMatchKeyRef.current = '';
           setHistorySaved(false);
+          setDismissedOutcomeModal(false);
+          setLastPlacedCell(null);
         }
         if (room.board !== prevBoardStrRef.current) {
+          for (let i = 0; i < 9; i++) {
+            if (room.board[i] !== prevBoardStrRef.current[i] && room.board[i] !== '.') {
+              setLastPlacedCell(i);
+              break;
+            }
+          }
           prevBoardStrRef.current = room.board;
           if (room.winnerSymbol === 'X' || room.winnerSymbol === 'O') {
-            soundEngine.playVictory();
+            const mySym = room.hostId === localPlayerId ? 'X' : 'O';
+            if (room.winnerSymbol === mySym) soundEngine.playVictory();
+            else soundEngine.playDefeat();
           } else if (room.winnerSymbol === 'DRAW') {
             soundEngine.playXoxDraw();
           } else if (room.board !== '.........') {
@@ -294,7 +314,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
       (err) => setOnlineError(err.message)
     );
     return unsub;
-  }, [activeRoomCode]);
+  }, [activeRoomCode, localPlayerId]);
 
   // Ensure leaving/closing browser tab notifies opponent instead of leaving them waiting forever
   useEffect(() => {
@@ -503,6 +523,37 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     }
   }, [authUser, effectiveWinnerSymbol, saveCurrentXoxMatch]);
 
+  useEffect(() => {
+    if (!isFinished || !effectiveWinnerSymbol || isRoomClosed) return;
+    const roomCode = isOnlineMatch && onlineRoom ? onlineRoom.code : 'local';
+    const totalMoves = isOnlineMatch && onlineRoom ? onlineRoom.turnCount - 1 : moveCount;
+    const key = `xox-${effectiveVariant}-${effectiveWinnerSymbol}-${totalMoves}-${roomCode}`;
+    if (streakMatchKeyRef.current === key) return;
+    streakMatchKeyRef.current = key;
+
+    let outcome: 'win' | 'loss' | 'draw' = 'draw';
+    if (effectiveWinnerSymbol !== 'DRAW') {
+      if (isOnlineMatch) {
+        outcome = myOnlineSymbol === effectiveWinnerSymbol ? 'win' : 'loss';
+      } else if (playMode === 'bot') {
+        outcome = effectiveWinnerSymbol === 'X' ? 'win' : 'loss';
+      } else {
+        outcome = 'win';
+      }
+    }
+    setStreakInfo(recordArcadeOutcome('xox', outcome));
+  }, [
+    effectiveVariant,
+    effectiveWinnerSymbol,
+    isFinished,
+    isOnlineMatch,
+    isRoomClosed,
+    moveCount,
+    myOnlineSymbol,
+    onlineRoom,
+    playMode,
+  ]);
+
   const resetLocalMatch = useCallback(
     (alternateStarter = true) => {
       soundEngine.unlock();
@@ -515,8 +566,11 @@ export const XoxGame: React.FC<XoxGameProps> = ({
       setStartingTurn(nextStarter);
       setMoveCount(0);
       setIsBotThinking(false);
+      setLastPlacedCell(null);
+      setDismissedOutcomeModal(false);
       setHistorySaved(false);
       savedMatchKeyRef.current = '';
+      streakMatchKeyRef.current = '';
     },
     [startingTurn]
   );
@@ -524,6 +578,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
   const handleCellPress = async (index: number) => {
     if (!canHumanMove || activeBoard[index] !== '') return;
     soundEngine.unlock();
+    setLastPlacedCell(index);
 
     if (isOnlineMatch && onlineRoom) {
       if (submittingMoveRef.current) return;
@@ -628,6 +683,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
     const timer = window.setTimeout(() => {
       const botIndex = chooseBotMove(board, xQueue, oQueue, variant, difficulty);
       if (botIndex >= 0) {
+        setLastPlacedCell(botIndex);
         const { nextBoard, nextXQueue, nextOQueue } = applyMoveState(
           board,
           xQueue,
@@ -642,7 +698,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
         setOQueue(nextOQueue);
         setMoveCount((c) => c + 1);
         if (outcome.winner === 'O') {
-          soundEngine.playVictory();
+          soundEngine.playDefeat();
           setScores((s) => ({ ...s, o: s.o + 1 }));
         } else if (outcome.winner === 'DRAW') {
           soundEngine.playXoxDraw();
@@ -798,14 +854,22 @@ export const XoxGame: React.FC<XoxGameProps> = ({
           {/* Left: XOX Mode & Rules Setup */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             <div>
-              <button
-                type="button"
-                onClick={handleBackToGames}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 mb-3 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Games</span>
-              </button>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={handleBackToGames}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Games</span>
+                </button>
+                {streakInfo.currentStreak >= 1 && (
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 tabular-nums">
+                    <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                    <span>{streakInfo.currentStreak} Streak</span>
+                  </span>
+                )}
+              </div>
               <h1
                 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"
                 style={{ fontFamily: 'var(--font-display)' }}
@@ -1081,6 +1145,16 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                 </span>
               </div>
 
+              {isFinished && dismissedOutcomeModal && !isRoomClosed && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedOutcomeModal(false)}
+                  className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                >
+                  Summary
+                </button>
+              )}
+
               {playMode !== 'online' ? (
                 <button
                   type="button"
@@ -1154,7 +1228,7 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                       disabled={!clickable}
                       onClick={() => handleCellPress(idx)}
                       aria-label={`Square ${idx + 1}${cell ? `, ${cell}` : ', empty'}`}
-                      className={`relative rounded-2xl flex items-center justify-center transition-all duration-150 select-none ${
+                      className={`group relative rounded-2xl flex items-center justify-center transition-all duration-150 select-none ${
                         isWinningCell
                           ? 'bg-amber-50 border-2 border-amber-400 shadow-[0_4px_0_#FCD34D] scale-[1.02]'
                           : cell
@@ -1165,7 +1239,11 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                       } ${isFading ? 'opacity-45 ring-2 ring-dashed ring-amber-400' : ''}`}
                     >
                       {cell === 'X' && (
-                        <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+                        <svg
+                          viewBox="0 0 64 64"
+                          className={`w-12 h-12 sm:w-14 sm:h-14 ${lastPlacedCell === idx ? 'animate-mark-pop' : ''}`}
+                          aria-hidden="true"
+                        >
                           <path
                             d="M16 16L48 48M48 16L16 48"
                             stroke="#F43F5E"
@@ -1175,7 +1253,11 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                         </svg>
                       )}
                       {cell === 'O' && (
-                        <svg viewBox="0 0 64 64" className="w-12 h-12 sm:w-14 sm:h-14" aria-hidden="true">
+                        <svg
+                          viewBox="0 0 64 64"
+                          className={`w-12 h-12 sm:w-14 sm:h-14 ${lastPlacedCell === idx ? 'animate-mark-pop' : ''}`}
+                          aria-hidden="true"
+                        >
                           <circle
                             cx="32"
                             cy="32"
@@ -1183,6 +1265,36 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                             fill="none"
                             stroke="#2563EB"
                             strokeWidth="10"
+                          />
+                        </svg>
+                      )}
+                      {!cell && clickable && activeTurnSymbol === 'X' && (
+                        <svg
+                          viewBox="0 0 64 64"
+                          className="w-11 h-11 opacity-0 group-hover:opacity-20 transition-opacity"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M16 16L48 48M48 16L16 48"
+                            stroke="#F43F5E"
+                            strokeWidth="9"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      )}
+                      {!cell && clickable && activeTurnSymbol === 'O' && (
+                        <svg
+                          viewBox="0 0 64 64"
+                          className="w-11 h-11 opacity-0 group-hover:opacity-20 transition-opacity"
+                          aria-hidden="true"
+                        >
+                          <circle
+                            cx="32"
+                            cy="32"
+                            r="17"
+                            fill="none"
+                            stroke="#2563EB"
+                            strokeWidth="9"
                           />
                         </svg>
                       )}
@@ -1280,6 +1392,70 @@ export const XoxGame: React.FC<XoxGameProps> = ({
           </button>
         </div>
       </div>
+
+      {isFinished && effectiveWinnerSymbol && !isRoomClosed && !dismissedOutcomeModal && (
+        <MatchOutcomeOverlay
+          outcome={
+            effectiveWinnerSymbol === 'DRAW'
+              ? 'draw'
+              : isOnlineMatch
+                ? myOnlineSymbol === effectiveWinnerSymbol
+                  ? 'win'
+                  : 'loss'
+                : playMode === 'bot'
+                  ? effectiveWinnerSymbol === 'X'
+                    ? 'win'
+                    : 'loss'
+                  : 'win'
+          }
+          title={statusHeadline}
+          subtitle={
+            effectiveWinnerSymbol === 'DRAW'
+              ? 'Deadlock! Switch to Bolt mode or play a fast tiebreaker.'
+              : isForfeitWin
+                ? 'Your opponent left or timed out.'
+                : (isOnlineMatch && myOnlineSymbol !== effectiveWinnerSymbol) ||
+                    (playMode === 'bot' && effectiveWinnerSymbol === 'O')
+                  ? 'So close — grab an instant rematch and turn the tables!'
+                  : 'Great line! Keep your winning streak alive.'
+          }
+          scoreSummary={
+            playMode !== 'online'
+              ? `Series: X ${scores.x} · Draws ${scores.draws} · O ${scores.o}`
+              : `${effectiveVariant === 'bolt' ? 'Infinite Bolt' : 'Classic 3×3'} · ${
+                  Math.max(1, (onlineRoom?.turnCount || 2) - 1)
+                } moves`
+          }
+          streakInfo={streakInfo}
+          primaryActionLabel={
+            playMode !== 'online'
+              ? 'Play Again'
+              : onlineRoom?.guestId && !isForfeitWin
+                ? 'Play Again'
+                : 'New Room'
+          }
+          primaryActionBusy={onlineBusy}
+          secondaryActionLabel={playMode === 'online' ? 'Leave Room' : undefined}
+          authUser={authUser}
+          historySaved={historySaved}
+          canSaveHistory={effectiveWinnerSymbol !== 'DRAW'}
+          onPrimaryAction={() => {
+            if (playMode !== 'online') {
+              resetLocalMatch(true);
+            } else if (onlineRoom?.guestId && !isForfeitWin) {
+              void handleRematchXoxRoom();
+            } else {
+              void handleCreateXoxRoom(effectiveVariant);
+            }
+          }}
+          onSecondaryAction={playMode === 'online' ? handleLeaveXoxRoom : undefined}
+          onInspectBoard={() => setDismissedOutcomeModal(true)}
+          onGoogleSignInAndSave={async () => {
+            const user = await onGoogleSignIn();
+            if (user) await saveCurrentXoxMatch(user);
+          }}
+        />
+      )}
     </div>
   );
 };

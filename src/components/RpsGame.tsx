@@ -6,6 +6,7 @@ import {
   Check,
   Clock,
   Copy,
+  Flame,
   Globe,
   History,
   Lock,
@@ -33,6 +34,8 @@ import {
   RpsTargetWins,
 } from '../types/game';
 import { soundEngine } from '../utils/sound';
+import { ArcadeStreakSummary, getArcadeStreaks, recordArcadeOutcome } from '../utils/streaks';
+import { MatchOutcomeOverlay } from './MatchOutcomeOverlay';
 
 interface RpsGameProps {
   localPlayerId: string;
@@ -48,6 +51,7 @@ interface RpsGameProps {
 const CHOICES: Array<{
   id: RpsChoice;
   label: string;
+  hotkey: string;
   beats: string;
   bg: string;
   border: string;
@@ -57,6 +61,7 @@ const CHOICES: Array<{
   {
     id: 'rock',
     label: 'Rock',
+    hotkey: '1 / R',
     beats: 'Crushes Scissors',
     bg: 'bg-rose-50 hover:bg-rose-100',
     border: 'border-rose-300',
@@ -66,6 +71,7 @@ const CHOICES: Array<{
   {
     id: 'paper',
     label: 'Paper',
+    hotkey: '2 / P',
     beats: 'Covers Rock',
     bg: 'bg-blue-50 hover:bg-blue-100',
     border: 'border-blue-300',
@@ -75,6 +81,7 @@ const CHOICES: Array<{
   {
     id: 'scissors',
     label: 'Scissors',
+    hotkey: '3 / S',
     beats: 'Cuts Paper',
     bg: 'bg-amber-50 hover:bg-amber-100',
     border: 'border-amber-300',
@@ -189,6 +196,13 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     winner: 'P1' | 'P2' | 'DRAW' | '';
   }>({ p1: '', p2: '', winner: '' });
 
+  // Juice & Streak State
+  const [clashAnimKey, setClashAnimKey] = useState(0);
+  const [streakInfo, setStreakInfo] = useState<ArcadeStreakSummary>(() =>
+    getArcadeStreaks()
+  );
+  const [dismissedOutcomeModal, setDismissedOutcomeModal] = useState(false);
+
   // Online State
   const [onlineName, setOnlineName] = useState(() =>
     authUser?.displayName ? authUser.displayName : 'Guest Player'
@@ -204,6 +218,7 @@ export const RpsGame: React.FC<RpsGameProps> = ({
   const [historySaved, setHistorySaved] = useState(false);
 
   const savedMatchKeyRef = useRef<string>('');
+  const streakMatchKeyRef = useRef<string>('');
   const prevRoundStateRef = useRef<string>('');
   const onlineRoomRef = useRef<RpsRoomDoc | null>(null);
   onlineRoomRef.current = onlineRoom;
@@ -229,15 +244,21 @@ export const RpsGame: React.FC<RpsGameProps> = ({
         if (room.round === 1 && room.hostScore === 0 && room.guestScore === 0 && room.status === 'playing') {
           timeoutClaimedForRoundRef.current = '';
           savedMatchKeyRef.current = '';
+          streakMatchKeyRef.current = '';
           setHistorySaved(false);
+          setDismissedOutcomeModal(false);
         }
         const key = `${room.round}-${room.hostScore}-${room.guestScore}-${room.lastRoundWinner}-${room.status}`;
         if (key !== prevRoundStateRef.current) {
           prevRoundStateRef.current = key;
+          if (room.lastRoundWinner) {
+            setClashAnimKey((k) => k + 1);
+          }
+          const mySym = room.hostId === localPlayerId ? 'HOST' : 'GUEST';
           if (room.status === 'finished') {
-            soundEngine.playVictory();
+            if (room.winnerSymbol === mySym) soundEngine.playVictory();
+            else soundEngine.playDefeat();
           } else if (room.lastRoundWinner) {
-            const mySym = room.hostId === localPlayerId ? 'HOST' : 'GUEST';
             if (room.lastRoundWinner === 'DRAW') soundEngine.playXoxDraw();
             else if (room.lastRoundWinner === mySym) soundEngine.playRpsRoundWin();
             else soundEngine.playRpsRoundLose();
@@ -324,7 +345,6 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     onlineRoom?.guestMove,
   ]);
 
-  // Auto-claim win if local player locked in move and opponent timed out
   useEffect(() => {
     if (
       !isOnlineMatch ||
@@ -357,7 +377,35 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     }
     if (!isFinished) return null;
     return p1Score >= effectiveTargetWins ? 'HOST' : 'GUEST';
-  }, [effectiveTargetWins, isFinished, isOnlineMatch, onlineRoom, p1Score, p2Score]);
+  }, [effectiveTargetWins, isFinished, isOnlineMatch, onlineRoom, p1Score]);
+
+  // Update real win streak once per finished match
+  useEffect(() => {
+    if (!isFinished || !effectiveWinnerSymbol || isRoomClosed) return;
+    const roomCode = isOnlineMatch && onlineRoom ? onlineRoom.code : 'local';
+    const totalRounds = isOnlineMatch && onlineRoom ? onlineRoom.round : round;
+    const key = `rps-${effectiveTargetWins}-${effectiveWinnerSymbol}-${totalRounds}-${roomCode}`;
+    if (streakMatchKeyRef.current === key) return;
+    streakMatchKeyRef.current = key;
+
+    let outcome: 'win' | 'loss' = 'win';
+    if (isOnlineMatch) {
+      outcome = myRole === effectiveWinnerSymbol ? 'win' : 'loss';
+    } else if (playMode === 'bot') {
+      outcome = effectiveWinnerSymbol === 'HOST' ? 'win' : 'loss';
+    }
+    setStreakInfo(recordArcadeOutcome('rps', outcome));
+  }, [
+    effectiveTargetWins,
+    effectiveWinnerSymbol,
+    isFinished,
+    isOnlineMatch,
+    isRoomClosed,
+    myRole,
+    onlineRoom,
+    playMode,
+    round,
+  ]);
 
   const saveCurrentRpsMatch = useCallback(
     async (user: FirebaseUser) => {
@@ -437,84 +485,126 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     setP2Score(0);
     setLocalP1Pending(null);
     setLastMoves({ p1: '', p2: '', winner: '' });
+    setClashAnimKey(0);
+    setDismissedOutcomeModal(false);
     setHistorySaved(false);
     savedMatchKeyRef.current = '';
+    streakMatchKeyRef.current = '';
   }, []);
 
-  const handlePickChoice = async (choice: RpsChoice) => {
-    if (isFinished) return;
-    soundEngine.unlock();
+  const canClickChoices = isOnlineMatch
+    ? Boolean(onlineRoom && onlineRoom.status === 'playing' && !myCurrentMove && !isSubmittingOnlineMove)
+    : !isFinished;
 
-    if (isOnlineMatch && onlineRoom) {
-      if (onlineRoom.status !== 'playing' || myCurrentMove || isSubmittingOnlineMove) {
+  const handlePickChoice = useCallback(
+    async (choice: RpsChoice) => {
+      if (isFinished) return;
+      soundEngine.unlock();
+
+      if (isOnlineMatch && onlineRoom) {
+        if (onlineRoom.status !== 'playing' || myCurrentMove || isSubmittingOnlineMove) {
+          return;
+        }
+        soundEngine.playRpsPick();
+        setIsSubmittingOnlineMove(true);
+        setOnlineError(null);
+        try {
+          await submitRpsMove({
+            roomCode: onlineRoom.code,
+            playerId: localPlayerId,
+            choice,
+          });
+        } catch (err) {
+          setOnlineError(err instanceof Error ? err.message : 'Failed to submit choice.');
+        } finally {
+          setIsSubmittingOnlineMove(false);
+        }
         return;
       }
-      soundEngine.playRpsPick();
-      setIsSubmittingOnlineMove(true);
-      setOnlineError(null);
-      try {
-        await submitRpsMove({
-          roomCode: onlineRoom.code,
-          playerId: localPlayerId,
-          choice,
-        });
-      } catch (err) {
-        setOnlineError(err instanceof Error ? err.message : 'Failed to submit choice.');
-      } finally {
-        setIsSubmittingOnlineMove(false);
+
+      if (playMode === 'bot') {
+        const botPick = CHOICES[Math.floor(Math.random() * 3)].id;
+        const outcome = resolveLocalRps(choice, botPick);
+        const nextP1 = p1Score + (outcome === 'P1' ? 1 : 0);
+        const nextP2 = p2Score + (outcome === 'P2' ? 1 : 0);
+        setP1Score(nextP1);
+        setP2Score(nextP2);
+        setLastMoves({ p1: choice, p2: botPick, winner: outcome });
+        setClashAnimKey((k) => k + 1);
+
+        if (nextP1 >= targetWins) {
+          soundEngine.playVictory();
+        } else if (nextP2 >= targetWins) {
+          soundEngine.playDefeat();
+        } else {
+          setRound((r) => r + 1);
+          if (outcome === 'P1') soundEngine.playRpsRoundWin();
+          else if (outcome === 'P2') soundEngine.playRpsRoundLose();
+          else soundEngine.playXoxDraw();
+        }
+        return;
       }
-      return;
-    }
 
-    if (playMode === 'bot') {
-      const botPick = CHOICES[Math.floor(Math.random() * 3)].id;
-      const outcome = resolveLocalRps(choice, botPick);
-      const nextP1 = p1Score + (outcome === 'P1' ? 1 : 0);
-      const nextP2 = p2Score + (outcome === 'P2' ? 1 : 0);
-      setP1Score(nextP1);
-      setP2Score(nextP2);
-      setLastMoves({ p1: choice, p2: botPick, winner: outcome });
-
-      if (nextP1 >= targetWins || nextP2 >= targetWins) {
-        soundEngine.playVictory();
+      if (!localP1Pending) {
+        soundEngine.playRpsPick();
+        setLocalP1Pending(choice);
       } else {
-        setRound((r) => r + 1);
-        if (outcome === 'P1') soundEngine.playRpsRoundWin();
-        else if (outcome === 'P2') soundEngine.playRpsRoundLose();
-        else soundEngine.playXoxDraw();
-      }
-      return;
-    }
+        const outcome = resolveLocalRps(localP1Pending, choice);
+        const nextP1 = p1Score + (outcome === 'P1' ? 1 : 0);
+        const nextP2 = p2Score + (outcome === 'P2' ? 1 : 0);
+        setP1Score(nextP1);
+        setP2Score(nextP2);
+        setLastMoves({ p1: localP1Pending, p2: choice, winner: outcome });
+        setLocalP1Pending(null);
+        setClashAnimKey((k) => k + 1);
 
-    // 2P Local secret hand-off
-    if (!localP1Pending) {
-      soundEngine.playRpsPick();
-      setLocalP1Pending(choice);
-    } else {
-      const outcome = resolveLocalRps(localP1Pending, choice);
-      const nextP1 = p1Score + (outcome === 'P1' ? 1 : 0);
-      const nextP2 = p2Score + (outcome === 'P2' ? 1 : 0);
-      setP1Score(nextP1);
-      setP2Score(nextP2);
-      setLastMoves({ p1: localP1Pending, p2: choice, winner: outcome });
-      setLocalP1Pending(null);
-
-      if (nextP1 >= targetWins || nextP2 >= targetWins) {
-        soundEngine.playVictory();
-      } else {
-        setRound((r) => r + 1);
-        if (outcome === 'P1' || outcome === 'P2') soundEngine.playRpsRoundWin();
-        else soundEngine.playXoxDraw();
+        if (nextP1 >= targetWins || nextP2 >= targetWins) {
+          soundEngine.playVictory();
+        } else {
+          setRound((r) => r + 1);
+          if (outcome === 'P1' || outcome === 'P2') soundEngine.playRpsRoundWin();
+          else soundEngine.playXoxDraw();
+        }
       }
-    }
-  };
+    },
+    [
+      isFinished,
+      isOnlineMatch,
+      isSubmittingOnlineMove,
+      localP1Pending,
+      localPlayerId,
+      myCurrentMove,
+      onlineRoom,
+      p1Score,
+      p2Score,
+      playMode,
+      targetWins,
+    ]
+  );
+
+  // Keyboard 1/2/3 or R/P/S quick duel controls
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
+      if (!canClickChoices) return;
+      const k = e.key.toLowerCase();
+      if (k === '1' || k === 'r') void handlePickChoice('rock');
+      if (k === '2' || k === 'p') void handlePickChoice('paper');
+      if (k === '3' || k === 's') void handlePickChoice('scissors');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canClickChoices, handlePickChoice]);
 
   const handleCreateRoom = async () => {
     soundEngine.unlock();
     setOnlineBusy(true);
     setOnlineError(null);
     setHistorySaved(false);
+    setDismissedOutcomeModal(false);
     savedMatchKeyRef.current = '';
+    streakMatchKeyRef.current = '';
     try {
       const code = await createRpsRoom(localPlayerId, targetWins, onlineName);
       prevRoundStateRef.current = '';
@@ -531,7 +621,9 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     setOnlineBusy(true);
     setOnlineError(null);
     setHistorySaved(false);
+    setDismissedOutcomeModal(false);
     savedMatchKeyRef.current = '';
+    streakMatchKeyRef.current = '';
     try {
       const code = await joinRpsRoom(localPlayerId, joinCodeInput, onlineName);
       prevRoundStateRef.current = '';
@@ -567,6 +659,7 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     setOnlineRoom(null);
     setOnlineError(null);
     setHistorySaved(false);
+    setDismissedOutcomeModal(false);
   };
 
   const handleBackToGames = () => {
@@ -640,7 +733,6 @@ export const RpsGame: React.FC<RpsGameProps> = ({
       !isForfeitWin
   );
 
-  // Left card vs Right card visual readout
   const leftCardLabel = isOnlineMatch && onlineRoom
     ? myRole === 'GUEST'
       ? onlineRoom.guestName
@@ -686,26 +778,81 @@ export const RpsGame: React.FC<RpsGameProps> = ({
     return lastMoves.p2;
   }, [isOnlineMatch, lastMoves.p2, localP1Pending, myCurrentMove, myRole, onlineRoom, oppCurrentMove, playMode]);
 
+  const roundResultForLeft: 'win' | 'loss' | 'draw' | '' = useMemo(() => {
+    if (isOnlineMatch && onlineRoom) {
+      if (myCurrentMove || oppCurrentMove || !onlineRoom.lastRoundWinner) return '';
+      if (onlineRoom.lastRoundWinner === 'DRAW') return 'draw';
+      return onlineRoom.lastRoundWinner === myRole ? 'win' : 'loss';
+    }
+    if (playMode === 'local' && localP1Pending) return '';
+    if (!lastMoves.winner) return '';
+    if (lastMoves.winner === 'DRAW') return 'draw';
+    return lastMoves.winner === 'P1' ? 'win' : 'loss';
+  }, [isOnlineMatch, lastMoves.winner, localP1Pending, myCurrentMove, myRole, onlineRoom, oppCurrentMove, playMode]);
+
   const roundBannerText = useMemo(() => {
     if (isOnlineMatch && onlineRoom) {
       if (myCurrentMove || oppCurrentMove) return 'Simultaneous blind pick — moves lock secretly.';
       if (!onlineRoom.lastRoundWinner) return `First to ${onlineRoom.targetWins} wins takes the match.`;
-      if (onlineRoom.lastRoundWinner === 'DRAW') return 'Last round was a Draw!';
+      if (onlineRoom.lastRoundWinner === 'DRAW') return 'Draw round — throw again!';
       const didIWin = onlineRoom.lastRoundWinner === myRole;
-      return didIWin ? 'You won the last round (+1)!' : 'Opponent won the last round (+1)!';
+      return didIWin ? 'Round Won (+1)! Keep the momentum!' : 'Opponent took that round (+1)!';
     }
     if (playMode === 'local' && localP1Pending) {
       return 'Player 1 choice hidden. Player 2, choose now!';
     }
     if (!lastMoves.winner) return `First to ${targetWins} wins takes the match.`;
-    if (lastMoves.winner === 'DRAW') return 'Draw round — go again!';
+    if (lastMoves.winner === 'DRAW') return 'Draw round — throw again!';
     if (lastMoves.winner === 'P1') return playMode === 'bot' ? 'You won that round (+1)!' : 'Player 1 won that round (+1)!';
     return playMode === 'bot' ? 'Bot won that round (+1)!' : 'Player 2 won that round (+1)!';
   }, [isOnlineMatch, lastMoves.winner, localP1Pending, myCurrentMove, myRole, onlineRoom, oppCurrentMove, playMode, targetWins]);
 
-  const canClickChoices = isOnlineMatch
-    ? Boolean(onlineRoom && onlineRoom.status === 'playing' && !myCurrentMove && !isSubmittingOnlineMove)
-    : !isFinished;
+  const modalOutcomeData = useMemo(() => {
+    if (!isFinished || !effectiveWinnerSymbol || isRoomClosed) return null;
+    let outcome: 'win' | 'loss' = 'win';
+    let title = '';
+    let subtitle = '';
+
+    if (isOnlineMatch && onlineRoom) {
+      const iWon = myRole === effectiveWinnerSymbol;
+      outcome = iWon ? 'win' : 'loss';
+      title = iWon ? 'Duel Victory!' : `${onlineRoom.winnerName} Wins`;
+      subtitle = isForfeitWin
+        ? 'Your opponent disconnected or timed out.'
+        : iWon
+          ? 'Clean reads! Want another quick duel in the same room?'
+          : 'Just a few throws short — hit Play Again for an instant rematch!';
+    } else if (playMode === 'bot') {
+      const iWon = effectiveWinnerSymbol === 'HOST';
+      outcome = iWon ? 'win' : 'loss';
+      title = iWon ? 'You Won the Duel!' : 'Bot Won the Duel';
+      subtitle = iWon
+        ? 'Great intuition! Keep your winning streak rolling.'
+        : 'Read the pattern and jump right back in!';
+    } else {
+      title = effectiveWinnerSymbol === 'HOST' ? 'Player 1 Wins!' : 'Player 2 Wins!';
+      subtitle = 'Great clash! Ready for another best-of series?';
+    }
+
+    return {
+      outcome,
+      title,
+      subtitle,
+      scoreSummary: `First to ${effectiveTargetWins} · ${leftScore} – ${rightScore}`,
+    };
+  }, [
+    effectiveTargetWins,
+    effectiveWinnerSymbol,
+    isFinished,
+    isForfeitWin,
+    isOnlineMatch,
+    isRoomClosed,
+    leftScore,
+    myRole,
+    onlineRoom,
+    playMode,
+    rightScore,
+  ]);
 
   return (
     <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-5">
@@ -714,14 +861,22 @@ export const RpsGame: React.FC<RpsGameProps> = ({
           {/* Left: RPS Mode & Room Panel */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             <div>
-              <button
-                type="button"
-                onClick={handleBackToGames}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 mb-3 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Games</span>
-              </button>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={handleBackToGames}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Games</span>
+                </button>
+                {streakInfo.currentStreak >= 1 && (
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 tabular-nums">
+                    <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                    <span>{streakInfo.currentStreak} Streak</span>
+                  </span>
+                )}
+              </div>
               <h1
                 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"
                 style={{ fontFamily: 'var(--font-display)' }}
@@ -901,6 +1056,16 @@ export const RpsGame: React.FC<RpsGameProps> = ({
                 </span>
               </div>
 
+              {isFinished && dismissedOutcomeModal && modalOutcomeData && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedOutcomeModal(false)}
+                  className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                >
+                  Summary
+                </button>
+              )}
+
               {playMode !== 'online' ? (
                 <button
                   type="button"
@@ -961,9 +1126,19 @@ export const RpsGame: React.FC<RpsGameProps> = ({
 
             {/* Clash Stage */}
             <div className="w-full max-w-[460px] rounded-3xl bg-[#E6EFFA] border-2 border-[#C7DAEE] p-4 sm:p-5 shadow-[0_8px_0_#C7DAEE] flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-3 sm:gap-4">
+              <div key={clashAnimKey} className="grid grid-cols-2 gap-3 sm:gap-4">
                 {/* Left Player Showdown Card */}
-                <div className="rounded-2xl bg-white border-2 border-rose-200 p-4 flex flex-col items-center gap-2 shadow-xs">
+                <div
+                  className={`rounded-2xl bg-white border-2 p-4 flex flex-col items-center gap-2 shadow-xs transition-all ${
+                    clashAnimKey > 0 ? 'animate-clash-left' : ''
+                  } ${
+                    roundResultForLeft === 'win'
+                      ? 'border-emerald-400 ring-2 ring-emerald-200'
+                      : roundResultForLeft === 'loss'
+                        ? 'border-rose-200 opacity-85'
+                        : 'border-rose-200'
+                  }`}
+                >
                   <span className="text-xs font-bold text-rose-600 truncate max-w-full">
                     {leftCardLabel}
                   </span>
@@ -975,13 +1150,35 @@ export const RpsGame: React.FC<RpsGameProps> = ({
                       ? 'Locked'
                       : leftHandVisual || 'Ready'}
                   </span>
-                  <span className="font-mono text-2xl font-black text-slate-900 tabular-nums">
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: effectiveTargetWins }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`w-3 h-3 rounded-full transition-transform ${
+                          idx < leftScore
+                            ? 'bg-rose-500 scale-110'
+                            : 'bg-slate-200'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="font-mono text-lg font-black text-slate-900 tabular-nums">
                     {leftScore} / {effectiveTargetWins}
                   </span>
                 </div>
 
                 {/* Right Player Showdown Card */}
-                <div className="rounded-2xl bg-white border-2 border-blue-200 p-4 flex flex-col items-center gap-2 shadow-xs">
+                <div
+                  className={`rounded-2xl bg-white border-2 p-4 flex flex-col items-center gap-2 shadow-xs transition-all ${
+                    clashAnimKey > 0 ? 'animate-clash-right' : ''
+                  } ${
+                    roundResultForLeft === 'loss'
+                      ? 'border-emerald-400 ring-2 ring-emerald-200'
+                      : roundResultForLeft === 'win'
+                        ? 'border-blue-200 opacity-85'
+                        : 'border-blue-200'
+                  }`}
+                >
                   <span className="text-xs font-bold text-blue-600 truncate max-w-full">
                     {rightCardLabel}
                   </span>
@@ -993,7 +1190,19 @@ export const RpsGame: React.FC<RpsGameProps> = ({
                       ? 'Locked'
                       : rightHandVisual || 'Ready'}
                   </span>
-                  <span className="font-mono text-2xl font-black text-slate-900 tabular-nums">
+                  <div className="flex items-center gap-1">
+                    {Array.from({ length: effectiveTargetWins }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`w-3 h-3 rounded-full transition-transform ${
+                          idx < rightScore
+                            ? 'bg-blue-600 scale-110'
+                            : 'bg-slate-200'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <span className="font-mono text-lg font-black text-slate-900 tabular-nums">
                     {rightScore} / {effectiveTargetWins}
                   </span>
                 </div>
@@ -1013,7 +1222,7 @@ export const RpsGame: React.FC<RpsGameProps> = ({
                       type="button"
                       disabled={!canClickChoices}
                       onClick={() => handlePickChoice(c.id)}
-                      className={`rounded-2xl border-2 p-3 flex flex-col items-center gap-1.5 transition-all select-none ${
+                      className={`rounded-2xl border-2 p-3 flex flex-col items-center gap-1 transition-all select-none ${
                         canClickChoices
                           ? `${c.bg} ${c.border} ${c.shadow} active:translate-y-0.5 cursor-pointer`
                           : selected
@@ -1025,6 +1234,9 @@ export const RpsGame: React.FC<RpsGameProps> = ({
                       <span className={`text-sm font-extrabold ${c.text}`}>{c.label}</span>
                       <span className="text-[10px] font-medium text-slate-500 leading-tight text-center">
                         {c.beats}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {c.hotkey}
                       </span>
                     </button>
                   );
@@ -1064,7 +1276,7 @@ export const RpsGame: React.FC<RpsGameProps> = ({
           <span aria-hidden="true">·</span>
           <span>First to {effectiveTargetWins}</span>
           <span aria-hidden="true">·</span>
-          <span>No login needed</span>
+          <span>Keys: 1/2/3 or R/P/S</span>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1095,6 +1307,43 @@ export const RpsGame: React.FC<RpsGameProps> = ({
           </button>
         </div>
       </div>
+
+      {isFinished && !dismissedOutcomeModal && modalOutcomeData && (
+        <MatchOutcomeOverlay
+          outcome={modalOutcomeData.outcome}
+          title={modalOutcomeData.title}
+          subtitle={modalOutcomeData.subtitle}
+          scoreSummary={modalOutcomeData.scoreSummary}
+          streakInfo={streakInfo}
+          primaryActionLabel={
+            playMode !== 'online'
+              ? 'Play Again'
+              : canRematchSameRoom
+                ? 'Play Again'
+                : 'New Room'
+          }
+          primaryActionBusy={onlineBusy}
+          secondaryActionLabel={playMode === 'online' ? 'Leave Room' : undefined}
+          authUser={authUser}
+          historySaved={historySaved}
+          canSaveHistory={true}
+          onPrimaryAction={() => {
+            if (playMode !== 'online') {
+              resetLocalMatch();
+            } else if (canRematchSameRoom) {
+              void handleRematchOnline();
+            } else {
+              void handleCreateRoom();
+            }
+          }}
+          onSecondaryAction={playMode === 'online' ? handleLeaveRoom : undefined}
+          onInspectBoard={() => setDismissedOutcomeModal(true)}
+          onGoogleSignInAndSave={async () => {
+            const user = await onGoogleSignIn();
+            if (user) await saveCurrentRpsMatch(user);
+          }}
+        />
+      )}
     </div>
   );
 };

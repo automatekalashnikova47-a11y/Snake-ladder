@@ -274,7 +274,7 @@
     },
     "SosRoom": {
       "title": "Online SOS Multiplayer Room",
-      "description": "Shared 5x5 or 6x6 board state for an online login-free SOS match.",
+      "description": "Shared 5x5, 6x6, or 10x10 board state for an online login-free SOS match.",
       "type": "object",
       "properties": {
         "code": {
@@ -312,8 +312,8 @@
         "board": {
           "type": "string",
           "minLength": 25,
-          "maxLength": 36,
-          "pattern": "^[SO.]{25,36}$"
+          "maxLength": 100,
+          "pattern": "^[SO.]{25,100}$"
         },
         "hostScore": {
           "type": "integer"
@@ -323,7 +323,7 @@
         },
         "scoredLines": {
           "type": "string",
-          "maxLength": 700,
+          "maxLength": 3200,
           "pattern": "^[0-9,|]*$"
         },
         "activePlayerId": {

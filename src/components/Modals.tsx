@@ -13,8 +13,11 @@ import {
   LogIn,
   LogOut,
   X,
+  Flame,
+  Swords,
 } from 'lucide-react';
 import { FateChoicePrompt, MatchHistoryRecord, PlayerState } from '../types/game';
+import { ArcadeStreakSummary } from '../utils/streaks';
 import { TokenIcon } from './TokenIcon';
 
 interface PauseModalProps {
@@ -183,6 +186,8 @@ interface VictoryModalProps {
   totalTurns: number;
   isOnline: boolean;
   canRematchOnline?: boolean;
+  didLocalPlayerWin?: boolean;
+  streakInfo?: ArcadeStreakSummary | null;
   authUser: FirebaseUser | null;
   historySaved: boolean;
   onGoogleSignInAndSave: () => void;
@@ -198,6 +203,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   totalTurns,
   isOnline,
   canRematchOnline = false,
+  didLocalPlayerWin = true,
+  streakInfo,
   authUser,
   historySaved,
   onGoogleSignInAndSave,
@@ -213,24 +220,38 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       aria-modal="true"
       aria-labelledby="victory-modal-title"
     >
-      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        {Array.from({ length: 24 }).map((_, i) => (
-          <span
-            key={i}
-            style={{
-              left: `${(i * 4.2 + 2) % 96}%`,
-              top: '-10px',
-              backgroundColor: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
-              animation: `confetti-fall ${2.2 + (i % 5) * 0.45}s linear ${(i % 7) * 0.15}s infinite`,
-            }}
-            className="absolute w-2.5 h-3.5 rounded-xs opacity-90"
-          />
-        ))}
-      </div>
+      {didLocalPlayerWin && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+          {Array.from({ length: 24 }).map((_, i) => (
+            <span
+              key={i}
+              style={{
+                left: `${(i * 4.2 + 2) % 96}%`,
+                top: '-10px',
+                backgroundColor: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+                animation: `confetti-fall ${2.2 + (i % 5) * 0.45}s linear ${(i % 7) * 0.15}s infinite`,
+              }}
+              className="absolute w-2.5 h-3.5 rounded-xs opacity-90"
+            />
+          ))}
+        </div>
+      )}
 
-      <div className="relative w-full max-w-md rounded-3xl bg-white p-6 border border-[#D7E3F4] shadow-[0_14px_0_#D7E3F4] flex flex-col gap-5">
+      <div
+        className={`relative w-full max-w-md rounded-3xl bg-white p-6 border shadow-[0_14px_0_#D7E3F4] flex flex-col gap-5 animate-result-pop ${
+          didLocalPlayerWin
+            ? 'border-amber-300'
+            : 'border-rose-200 animate-board-shake'
+        }`}
+      >
         <div className="flex items-center gap-4">
-          <div className="relative shrink-0 w-14 h-14 rounded-2xl bg-[#F1F6FC] border border-[#D7E3F4] flex items-center justify-center">
+          <div
+            className={`relative shrink-0 w-14 h-14 rounded-2xl border flex items-center justify-center ${
+              didLocalPlayerWin
+                ? 'bg-amber-50 border-amber-300 animate-trophy-float'
+                : 'bg-rose-50 border-rose-200'
+            }`}
+          >
             <TokenIcon
               shape={winner.config.palette.shape}
               fill={winner.config.palette.fill}
@@ -239,22 +260,54 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-extrabold text-amber-600">
-              <Trophy className="w-3.5 h-3.5" />
-              <span>Square 100 Victory</span>
+            <div
+              className={`flex items-center gap-1.5 text-xs font-extrabold ${
+                didLocalPlayerWin ? 'text-amber-600' : 'text-rose-600'
+              }`}
+            >
+              {didLocalPlayerWin ? (
+                <>
+                  <Trophy className="w-3.5 h-3.5" />
+                  <span>Square 100 Victory</span>
+                </>
+              ) : (
+                <>
+                  <Swords className="w-3.5 h-3.5" />
+                  <span>Close Race! Rematch?</span>
+                </>
+              )}
             </div>
             <h2
               id="victory-modal-title"
               className="text-2xl font-extrabold text-slate-900 truncate"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              {winner.config.name} Wins!
+              {didLocalPlayerWin
+                ? `${winner.config.name} Wins!`
+                : `${winner.config.name} Took Square 100`}
             </h2>
             <p className="text-xs text-slate-500 font-mono tabular-nums">
               {totalTurns} turns · {winner.stats.rolls} winner rolls
             </p>
           </div>
         </div>
+
+        {streakInfo && streakInfo.totalMatches > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-slate-600 font-semibold">
+            {streakInfo.currentStreak >= 1 && (
+              <>
+                <span className="inline-flex items-center gap-1 text-amber-600 font-extrabold">
+                  <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                  <span>{streakInfo.currentStreak} Win Streak</span>
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
+            <span className="tabular-nums">Best Streak: {streakInfo.bestStreak}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">Total Wins: {streakInfo.totalWins}</span>
+          </div>
+        )}
 
         <div className="flex flex-col divide-y divide-slate-100 rounded-2xl bg-[#F8FAFC] border border-slate-200 overflow-hidden">
           {sortedPlayers.map((p, rank) => (

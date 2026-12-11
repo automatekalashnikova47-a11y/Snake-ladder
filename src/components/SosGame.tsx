@@ -6,10 +6,12 @@ import {
   Check,
   Clock,
   Copy,
+  Flame,
   Globe,
   History,
   LogIn,
   RotateCcw,
+  Sparkles,
   Trophy,
   Users,
   Volume2,
@@ -34,6 +36,8 @@ import {
   SosRoomDoc,
 } from '../types/game';
 import { soundEngine } from '../utils/sound';
+import { ArcadeStreakSummary, getArcadeStreaks, recordArcadeOutcome } from '../utils/streaks';
+import { MatchOutcomeOverlay } from './MatchOutcomeOverlay';
 
 interface SosGameProps {
   localPlayerId: string;
@@ -111,19 +115,32 @@ function findNewSosLines(
   return found;
 }
 
-function countImmediateOpponentThreats(
+function countLocalThreatsNearMove(
   board: SosCell[],
-  gridSize: SosGridSize
+  gridSize: SosGridSize,
+  placedIndex: number
 ): number {
+  const row = Math.floor(placedIndex / gridSize);
+  const col = placedIndex % gridSize;
+  const visited = new Set<number>();
   let threats = 0;
-  for (let i = 0; i < board.length; i++) {
-    if (board[i] !== '') continue;
-    for (const letter of ['S', 'O'] as SosLetter[]) {
-      const testBoard = [...board];
-      testBoard[i] = letter;
-      if (findNewSosLines(testBoard, gridSize, i, letter, 1).length > 0) {
-        threats += 1;
-        break;
+
+  for (const [dr, dc] of RAYS) {
+    for (const dist of [1, 2]) {
+      const nr = row + dr * dist;
+      const nc = col + dc * dist;
+      if (nr < 0 || nr >= gridSize || nc < 0 || nc >= gridSize) continue;
+      const idx = nr * gridSize + nc;
+      if (board[idx] !== '' || visited.has(idx)) continue;
+      visited.add(idx);
+
+      for (const letter of ['S', 'O'] as SosLetter[]) {
+        const testBoard = [...board];
+        testBoard[idx] = letter;
+        if (findNewSosLines(testBoard, gridSize, idx, letter, 1).length > 0) {
+          threats += 1;
+          break;
+        }
       }
     }
   }
@@ -157,7 +174,7 @@ function chooseSosBotMove(
 
       let evalScore = formed * 100;
       if (formed === 0 && level === 'master') {
-        const threats = countImmediateOpponentThreats(nextBoard, gridSize);
+        const threats = countLocalThreatsNearMove(nextBoard, gridSize, idx);
         evalScore -= threats * 25;
       }
 
@@ -220,18 +237,30 @@ export const SosGame: React.FC<SosGameProps> = ({
   const [playMode, setPlayMode] = useState<SosPlayMode>(
     initialOnlineCode ? 'online' : 'bot'
   );
-  const [gridSize, setGridSize] = useState<SosGridSize>(5);
+  const [gridSize, setGridSize] = useState<SosGridSize>(6);
   const [botLevel, setBotLevel] = useState<BotLevel>('master');
   const [selectedLetter, setSelectedLetter] = useState<SosLetter>('S');
 
   // Local / Bot State
-  const [board, setBoard] = useState<SosCell[]>(() => Array(25).fill(''));
+  const [board, setBoard] = useState<SosCell[]>(() => Array(36).fill(''));
   const [turn, setTurn] = useState<1 | 2>(1);
   const [startingPlayer, setStartingPlayer] = useState<1 | 2>(1);
   const [localScores, setLocalScores] = useState({ p1: 0, p2: 0 });
   const [localLines, setLocalLines] = useState<SosLine[]>([]);
   const [moveCount, setMoveCount] = useState(0);
   const [isBotThinking, setIsBotThinking] = useState(false);
+
+  // Interactive juice state
+  const [lastPlacedIndex, setLastPlacedIndex] = useState<number | null>(null);
+  const [comboBurst, setComboBurst] = useState<{
+    id: number;
+    text: string;
+    tone: 'p1' | 'p2';
+  } | null>(null);
+  const [streakInfo, setStreakInfo] = useState<ArcadeStreakSummary>(() =>
+    getArcadeStreaks()
+  );
+  const [dismissedOutcomeModal, setDismissedOutcomeModal] = useState(false);
 
   // Online State
   const [onlineName, setOnlineName] = useState(() =>
@@ -248,12 +277,28 @@ export const SosGame: React.FC<SosGameProps> = ({
   const [historySaved, setHistorySaved] = useState(false);
 
   const savedMatchKeyRef = useRef<string>('');
+  const streakMatchKeyRef = useRef<string>('');
   const prevBoardStrRef = useRef<string>('');
   const prevLinesCountRef = useRef<number>(0);
   const submittingMoveRef = useRef(false);
   const onlineRoomRef = useRef<SosRoomDoc | null>(null);
   onlineRoomRef.current = onlineRoom;
   const timeoutClaimedForTurnRef = useRef<string>('');
+
+  const triggerComboBurst = useCallback((count: number, owner: 1 | 2) => {
+    if (count <= 0) return;
+    const label =
+      count >= 3
+        ? `MEGA +${count} SOS!`
+        : count === 2
+          ? 'DOUBLE SOS +2!'
+          : '+1 SOS · Bonus Turn!';
+    const id = Date.now();
+    setComboBurst({ id, text: label, tone: owner === 1 ? 'p1' : 'p2' });
+    window.setTimeout(() => {
+      setComboBurst((prev) => (prev?.id === id ? null : prev));
+    }, 1050);
+  }, []);
 
   useEffect(() => {
     if (authUser?.displayName && onlineName === 'Guest Player') {
@@ -267,6 +312,12 @@ export const SosGame: React.FC<SosGameProps> = ({
       if (target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA') return;
       if (e.key === 's' || e.key === 'S') setSelectedLetter('S');
       if (e.key === 'o' || e.key === 'O') setSelectedLetter('O');
+      if (e.key === ' ' || e.key === 'Tab') {
+        if (e.key === ' ') {
+          e.preventDefault();
+          setSelectedLetter((prev) => (prev === 'S' ? 'O' : 'S'));
+        }
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -286,19 +337,35 @@ export const SosGame: React.FC<SosGameProps> = ({
         if (room.turnCount === 1 && room.status === 'playing') {
           timeoutClaimedForTurnRef.current = '';
           savedMatchKeyRef.current = '';
+          streakMatchKeyRef.current = '';
           setHistorySaved(false);
+          setDismissedOutcomeModal(false);
+          setLastPlacedIndex(null);
         }
         const nextLines = parseScoredLines(room.scoredLines);
         if (room.board !== prevBoardStrRef.current) {
+          // Find which cell changed for pop animation
+          for (let i = 0; i < room.board.length; i++) {
+            if (room.board[i] !== prevBoardStrRef.current[i] && room.board[i] !== '.') {
+              setLastPlacedIndex(i);
+              break;
+            }
+          }
           prevBoardStrRef.current = room.board;
+          const addedCount = nextLines.length - prevLinesCountRef.current;
+
           if (room.status === 'finished') {
             if (room.winnerSymbol === 'DRAW') {
               soundEngine.playXoxDraw();
             } else {
-              soundEngine.playVictory();
+              const mySym = room.hostId === localPlayerId ? 'HOST' : 'GUEST';
+              if (room.winnerSymbol === mySym) soundEngine.playVictory();
+              else soundEngine.playDefeat();
             }
-          } else if (nextLines.length > prevLinesCountRef.current) {
-            soundEngine.playSosScore();
+          } else if (addedCount > 0) {
+            soundEngine.playComboScore(addedCount);
+            const owner = nextLines[nextLines.length - 1]?.owner || 1;
+            triggerComboBurst(addedCount, owner);
           } else if (room.turnCount > 1) {
             soundEngine.playXoxPlace(room.activePlayerId === room.hostId ? 'X' : 'O');
           }
@@ -308,7 +375,7 @@ export const SosGame: React.FC<SosGameProps> = ({
       (err) => setOnlineError(err.message)
     );
     return unsub;
-  }, [activeRoomCode]);
+  }, [activeRoomCode, localPlayerId, triggerComboBurst]);
 
   useEffect(() => {
     const onPageHide = () => {
@@ -458,6 +525,39 @@ export const SosGame: React.FC<SosGameProps> = ({
     return 'DRAW';
   }, [isFinished, isOnlineMatch, onlineRoom, p1Score, p2Score]);
 
+  // Update real win streak once per finished match
+  useEffect(() => {
+    if (!isFinished || !effectiveWinnerSymbol || isRoomClosed) return;
+    const roomCode = isOnlineMatch && onlineRoom ? onlineRoom.code : 'local';
+    const totalMoves = isOnlineMatch && onlineRoom ? onlineRoom.turnCount : moveCount;
+    const key = `sos-${effectiveGridSize}-${effectiveWinnerSymbol}-${totalMoves}-${roomCode}`;
+    if (streakMatchKeyRef.current === key) return;
+    streakMatchKeyRef.current = key;
+
+    let outcome: 'win' | 'loss' | 'draw' = 'draw';
+    if (effectiveWinnerSymbol !== 'DRAW') {
+      if (isOnlineMatch) {
+        const mySym = myRole === 1 ? 'HOST' : 'GUEST';
+        outcome = mySym === effectiveWinnerSymbol ? 'win' : 'loss';
+      } else if (playMode === 'bot') {
+        outcome = effectiveWinnerSymbol === 'HOST' ? 'win' : 'loss';
+      } else {
+        outcome = 'win';
+      }
+    }
+    setStreakInfo(recordArcadeOutcome('sos', outcome));
+  }, [
+    effectiveGridSize,
+    effectiveWinnerSymbol,
+    isFinished,
+    isOnlineMatch,
+    isRoomClosed,
+    moveCount,
+    myRole,
+    onlineRoom,
+    playMode,
+  ]);
+
   const saveCurrentSosMatch = useCallback(
     async (user: FirebaseUser) => {
       if (!effectiveWinnerSymbol || isRoomClosed || effectiveWinnerSymbol === 'DRAW') return;
@@ -540,15 +640,21 @@ export const SosGame: React.FC<SosGameProps> = ({
       setStartingPlayer(nextStarter);
       setMoveCount(0);
       setIsBotThinking(false);
+      setLastPlacedIndex(null);
+      setComboBurst(null);
+      setDismissedOutcomeModal(false);
       setHistorySaved(false);
       savedMatchKeyRef.current = '';
+      streakMatchKeyRef.current = '';
     },
     [gridSize, startingPlayer]
   );
 
-  const handleCellPress = async (index: number) => {
+  const handleCellPress = async (index: number, letterOverride?: SosLetter) => {
     if (!canHumanMove || activeBoard[index] !== '') return;
     soundEngine.unlock();
+    const letter = letterOverride || selectedLetter;
+    setLastPlacedIndex(index);
 
     if (isOnlineMatch && onlineRoom) {
       if (submittingMoveRef.current) return;
@@ -558,13 +664,13 @@ export const SosGame: React.FC<SosGameProps> = ({
 
       const owner: 1 | 2 = myRole === 2 ? 2 : 1;
       const nextBoard = [...activeBoard];
-      nextBoard[index] = selectedLetter;
+      nextBoard[index] = letter;
 
       const newLines = findNewSosLines(
         nextBoard,
         onlineRoom.gridSize,
         index,
-        selectedLetter,
+        letter,
         owner
       );
       const nextLines = [...activeLines, ...newLines];
@@ -599,9 +705,17 @@ export const SosGame: React.FC<SosGameProps> = ({
 
       if (boardFull) {
         if (winnerSymbol === 'DRAW') soundEngine.playXoxDraw();
-        else soundEngine.playVictory();
+        else if (
+          (owner === 1 && winnerSymbol === 'HOST') ||
+          (owner === 2 && winnerSymbol === 'GUEST')
+        ) {
+          soundEngine.playVictory();
+        } else {
+          soundEngine.playDefeat();
+        }
       } else if (scored) {
-        soundEngine.playSosScore();
+        soundEngine.playComboScore(newLines.length);
+        triggerComboBurst(newLines.length, owner);
       } else {
         soundEngine.playXoxPlace(owner === 1 ? 'X' : 'O');
       }
@@ -637,8 +751,8 @@ export const SosGame: React.FC<SosGameProps> = ({
     }
 
     const nextBoard = [...board];
-    nextBoard[index] = selectedLetter;
-    const newLines = findNewSosLines(nextBoard, gridSize, index, selectedLetter, turn);
+    nextBoard[index] = letter;
+    const newLines = findNewSosLines(nextBoard, gridSize, index, letter, turn);
     const nextLines = [...localLines, ...newLines];
     const nextScores = {
       p1: localScores.p1 + (turn === 1 ? newLines.length : 0),
@@ -652,24 +766,30 @@ export const SosGame: React.FC<SosGameProps> = ({
     setMoveCount((c) => c + 1);
 
     if (boardFull) {
-      if (nextScores.p1 === nextScores.p2) soundEngine.playXoxDraw();
-      else soundEngine.playVictory();
+      if (nextScores.p1 === nextScores.p2) {
+        soundEngine.playXoxDraw();
+      } else if (playMode === 'bot' && nextScores.p2 > nextScores.p1) {
+        soundEngine.playDefeat();
+      } else {
+        soundEngine.playVictory();
+      }
     } else if (newLines.length > 0) {
-      soundEngine.playSosScore();
-      // Bonus turn: keep same turn!
+      soundEngine.playComboScore(newLines.length);
+      triggerComboBurst(newLines.length, turn);
     } else {
       soundEngine.playXoxPlace(turn === 1 ? 'X' : 'O');
       setTurn(turn === 1 ? 2 : 1);
     }
   };
 
-  // Bot turn loop (including consecutive bonus turns when bot scores SOS!)
+  // Bot turn loop
   useEffect(() => {
     if (playMode !== 'bot' || turn !== 2 || isBoardFull) return;
     setIsBotThinking(true);
     const timer = window.setTimeout(() => {
       const move = chooseSosBotMove(board, gridSize, botLevel);
       if (move) {
+        setLastPlacedIndex(move.index);
         const nextBoard = [...board];
         nextBoard[move.index] = move.letter;
         const newLines = findNewSosLines(nextBoard, gridSize, move.index, move.letter, 2);
@@ -687,29 +807,33 @@ export const SosGame: React.FC<SosGameProps> = ({
 
         if (boardFull) {
           if (nextScores.p1 === nextScores.p2) soundEngine.playXoxDraw();
+          else if (nextScores.p2 > nextScores.p1) soundEngine.playDefeat();
           else soundEngine.playVictory();
         } else if (newLines.length > 0) {
-          soundEngine.playSosScore();
+          soundEngine.playComboScore(newLines.length);
+          triggerComboBurst(newLines.length, 2);
         } else {
           soundEngine.playXoxPlace('O');
           setTurn(1);
         }
       }
       setIsBotThinking(false);
-    }, 440);
+    }, gridSize === 10 ? 340 : 420);
 
     return () => {
       window.clearTimeout(timer);
       setIsBotThinking(false);
     };
-  }, [board, botLevel, gridSize, isBoardFull, localLines, localScores.p1, localScores.p2, playMode, turn]);
+  }, [board, botLevel, gridSize, isBoardFull, localLines, localScores.p1, localScores.p2, playMode, triggerComboBurst, turn]);
 
   const handleCreateRoom = async () => {
     soundEngine.unlock();
     setOnlineBusy(true);
     setOnlineError(null);
     setHistorySaved(false);
+    setDismissedOutcomeModal(false);
     savedMatchKeyRef.current = '';
+    streakMatchKeyRef.current = '';
     try {
       const code = await createSosRoom(localPlayerId, gridSize, onlineName);
       prevBoardStrRef.current = '.'.repeat(gridSize * gridSize);
@@ -727,7 +851,9 @@ export const SosGame: React.FC<SosGameProps> = ({
     setOnlineBusy(true);
     setOnlineError(null);
     setHistorySaved(false);
+    setDismissedOutcomeModal(false);
     savedMatchKeyRef.current = '';
+    streakMatchKeyRef.current = '';
     try {
       const code = await joinSosRoom(localPlayerId, joinCodeInput, onlineName);
       prevBoardStrRef.current = '';
@@ -764,6 +890,7 @@ export const SosGame: React.FC<SosGameProps> = ({
     setOnlineRoom(null);
     setOnlineError(null);
     setHistorySaved(false);
+    setDismissedOutcomeModal(false);
   };
 
   const handleBackToGames = () => {
@@ -803,7 +930,7 @@ export const SosGame: React.FC<SosGameProps> = ({
         onlineRoom.activePlayerId === onlineRoom.hostId
           ? onlineRoom.hostName
           : onlineRoom.guestName;
-      return myTurn ? 'Your Turn · Place S or O' : `${whoseName}'s Turn`;
+      return myTurn ? `Your Turn · Place ${selectedLetter}` : `${whoseName}'s Turn`;
     }
 
     if (isFinished) {
@@ -812,8 +939,8 @@ export const SosGame: React.FC<SosGameProps> = ({
       return `Tie Game (${p1Score}–${p2Score})!`;
     }
     if (isBotThinking) return 'Bot is thinking...';
-    if (playMode === 'bot') return turn === 1 ? 'Your Turn' : 'Bot Turn';
-    return turn === 1 ? 'Player 1 Turn' : 'Player 2 Turn';
+    if (playMode === 'bot') return turn === 1 ? `Your Turn · Place ${selectedLetter}` : 'Bot Turn';
+    return turn === 1 ? `Player 1 Turn · ${selectedLetter}` : `Player 2 Turn · ${selectedLetter}`;
   }, [
     isBotThinking,
     isFinished,
@@ -825,6 +952,7 @@ export const SosGame: React.FC<SosGameProps> = ({
     p1Score,
     p2Score,
     playMode,
+    selectedLetter,
     turn,
   ]);
 
@@ -836,23 +964,86 @@ export const SosGame: React.FC<SosGameProps> = ({
       !isForfeitWin
   );
 
+  const modalOutcomeData = useMemo(() => {
+    if (!isFinished || !effectiveWinnerSymbol || isRoomClosed) return null;
+    let outcome: 'win' | 'loss' | 'draw' = 'draw';
+    let title = `Tie Game (${p1Score}–${p2Score})`;
+    let subtitle = 'Dead even on the grid. Play a tiebreaker!';
+
+    if (effectiveWinnerSymbol !== 'DRAW') {
+      if (isOnlineMatch && onlineRoom) {
+        const mySym = myRole === 1 ? 'HOST' : 'GUEST';
+        const iWon = mySym === effectiveWinnerSymbol;
+        outcome = iWon ? 'win' : 'loss';
+        title = iWon ? 'Victory!' : `${onlineRoom.winnerName} Wins`;
+        subtitle = isForfeitWin
+          ? 'Your opponent disconnected or ran out of time.'
+          : iWon
+            ? 'Sharp combos! Ready to defend your crown?'
+            : 'Close battle — hit Rematch to take the next game!';
+      } else if (playMode === 'bot') {
+        const iWon = effectiveWinnerSymbol === 'HOST';
+        outcome = iWon ? 'win' : 'loss';
+        title = iWon ? 'You Beat the Bot!' : 'Bot Took This Match';
+        subtitle = iWon
+          ? 'Clean SOS strategy! Try 10×10 or keep your streak alive.'
+          : 'Watch those open O traps — take an instant rematch!';
+      } else {
+        outcome = 'win';
+        title = effectiveWinnerSymbol === 'HOST' ? 'Player 1 Wins!' : 'Player 2 Wins!';
+        subtitle = 'Great duel! Swap who goes first and play again.';
+      }
+    }
+
+    return {
+      outcome,
+      title,
+      subtitle,
+      scoreSummary: `${effectiveGridSize}×${effectiveGridSize} Grid · ${p1Score} – ${p2Score}`,
+    };
+  }, [
+    effectiveGridSize,
+    effectiveWinnerSymbol,
+    isFinished,
+    isForfeitWin,
+    isOnlineMatch,
+    isRoomClosed,
+    myRole,
+    onlineRoom,
+    p1Score,
+    p2Score,
+    playMode,
+  ]);
+
   const svgViewSize = effectiveGridSize * 100;
+  const filledCount = useMemo(
+    () => activeBoard.filter((c) => c !== '').length,
+    [activeBoard]
+  );
 
   return (
     <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-5">
       <div className="rounded-3xl bg-white border border-[#D7E3F4] shadow-[0_10px_0_#D7E3F4] p-4 sm:p-6 lg:p-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-center">
-          {/* Left: SOS Rules & Mode Panel */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-9 items-center">
+          {/* Left: SOS Controls & Scoreboard */}
           <div className="lg:col-span-5 flex flex-col gap-4">
             <div>
-              <button
-                type="button"
-                onClick={handleBackToGames}
-                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 mb-3 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to Games</span>
-              </button>
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={handleBackToGames}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] border border-[#D7E3F4] text-xs font-bold text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Games</span>
+                </button>
+                {streakInfo.currentStreak >= 1 && (
+                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-600 tabular-nums">
+                    <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                    <span>{streakInfo.currentStreak} Streak</span>
+                  </span>
+                )}
+              </div>
               <h1
                 className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"
                 style={{ fontFamily: 'var(--font-display)' }}
@@ -860,8 +1051,7 @@ export const SosGame: React.FC<SosGameProps> = ({
                 SOS Strategy
               </h1>
               <p className="text-sm text-slate-500 mt-1">
-                Place <strong className="text-slate-800">S</strong> or{' '}
-                <strong className="text-slate-800">O</strong> anywhere. Every SOS line scores a point and grants a bonus turn!
+                Form <strong className="text-slate-800">S-O-S</strong> in any line to score +1 and earn an immediate bonus turn!
               </p>
             </div>
 
@@ -895,10 +1085,16 @@ export const SosGame: React.FC<SosGameProps> = ({
               ))}
             </div>
 
-            {/* Grid Size Selector */}
+            {/* Grid Size Selector (5x5, 6x6, 10x10) */}
             {!isOnlineMatch && (
-              <div className="grid grid-cols-2 gap-2">
-                {([5, 6] as SosGridSize[]).map((size) => (
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { size: 5 as SosGridSize, label: '5×5 Fast' },
+                    { size: 6 as SosGridSize, label: '6×6 Classic' },
+                    { size: 10 as SosGridSize, label: '10×10 Grand' },
+                  ] as const
+                ).map(({ size, label }) => (
                   <button
                     key={size}
                     type="button"
@@ -906,13 +1102,13 @@ export const SosGame: React.FC<SosGameProps> = ({
                       setGridSize(size);
                       resetLocalMatch(false, size);
                     }}
-                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                    className={`min-h-[42px] px-2.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                       gridSize === size
-                        ? 'bg-amber-50 border-amber-400 text-amber-800 shadow-[0_3px_0_#FCD34D]'
+                        ? 'bg-amber-50 border-amber-400 text-amber-900 shadow-[0_3px_0_#FCD34D]'
                         : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
                     }`}
                   >
-                    {size}×{size} Grid ({size === 5 ? 'Fast' : 'Deep'})
+                    {label}
                   </button>
                 ))}
               </div>
@@ -1064,7 +1260,7 @@ export const SosGame: React.FC<SosGameProps> = ({
                       disabled={onlineBusy}
                       className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-extrabold text-sm shadow-[0_4px_0_#0044AA] active:translate-y-0.5 transition-all cursor-pointer"
                     >
-                      {onlineBusy ? 'Creating...' : 'Create Online SOS Room'}
+                      {onlineBusy ? 'Creating...' : `Create ${gridSize}×${gridSize} Online Room`}
                     </button>
                   </>
                 )}
@@ -1074,7 +1270,11 @@ export const SosGame: React.FC<SosGameProps> = ({
             {/* Local / Bot Scoreboard */}
             {playMode !== 'online' && (
               <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#F8FAFC] border border-slate-200 p-3 text-center">
-                <div className="rounded-xl bg-white py-2 px-3 border border-rose-200">
+                <div
+                  className={`rounded-xl bg-white py-2 px-3 border-2 transition-colors ${
+                    turn === 1 && !isFinished ? 'border-rose-400 shadow-xs' : 'border-rose-100'
+                  }`}
+                >
                   <span className="block text-[11px] font-bold text-rose-500">
                     {playMode === 'bot' ? 'You (Rose)' : 'Player 1 (Rose)'}
                   </span>
@@ -1082,7 +1282,11 @@ export const SosGame: React.FC<SosGameProps> = ({
                     {p1Score}
                   </span>
                 </div>
-                <div className="rounded-xl bg-white py-2 px-3 border border-blue-200">
+                <div
+                  className={`rounded-xl bg-white py-2 px-3 border-2 transition-colors ${
+                    turn === 2 && !isFinished ? 'border-blue-400 shadow-xs' : 'border-blue-100'
+                  }`}
+                >
                   <span className="block text-[11px] font-bold text-blue-600">
                     {playMode === 'bot' ? 'Bot (Blue)' : 'Player 2 (Blue)'}
                   </span>
@@ -1095,9 +1299,13 @@ export const SosGame: React.FC<SosGameProps> = ({
           </div>
 
           {/* Right: Interactive SOS Grid Stage */}
-          <div className="lg:col-span-7 flex flex-col items-center gap-3.5">
+          <div className="lg:col-span-7 flex flex-col items-center gap-3">
             {/* Status & Action Banner */}
-            <div className="w-full max-w-[430px] flex items-center justify-between gap-3 rounded-2xl bg-[#F1F6FC] border border-[#D7E3F4] px-4 py-3">
+            <div
+              className={`w-full ${
+                effectiveGridSize === 10 ? 'max-w-[500px]' : 'max-w-[430px]'
+              } flex items-center justify-between gap-3 rounded-2xl bg-[#F1F6FC] border border-[#D7E3F4] px-4 py-3`}
+            >
               <div className="flex items-center gap-2.5 min-w-0">
                 {isFinished ? (
                   <Trophy className="w-5 h-5 text-amber-500 shrink-0" />
@@ -1108,10 +1316,25 @@ export const SosGame: React.FC<SosGameProps> = ({
                     }`}
                   />
                 )}
-                <span className="text-sm sm:text-base font-extrabold text-slate-900 truncate">
-                  {statusHeadline}
-                </span>
+                <div className="min-w-0">
+                  <span className="block text-sm sm:text-base font-extrabold text-slate-900 truncate">
+                    {statusHeadline}
+                  </span>
+                  <span className="block text-[11px] text-slate-500 font-mono tabular-nums">
+                    {filledCount}/{effectiveGridSize * effectiveGridSize} squares filled
+                  </span>
+                </div>
               </div>
+
+              {isFinished && dismissedOutcomeModal && modalOutcomeData && (
+                <button
+                  type="button"
+                  onClick={() => setDismissedOutcomeModal(false)}
+                  className="shrink-0 min-h-[34px] px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                >
+                  Summary
+                </button>
+              )}
 
               {playMode !== 'online' ? (
                 <button
@@ -1171,35 +1394,65 @@ export const SosGame: React.FC<SosGameProps> = ({
               ) : null}
             </div>
 
-            {/* Letter Picker (S or O) */}
-            <div className="w-full max-w-[430px] grid grid-cols-2 gap-2.5">
-              {(['S', 'O'] as SosLetter[]).map((letter) => {
-                const active = selectedLetter === letter;
-                return (
-                  <button
-                    key={letter}
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setSelectedLetter(letter);
-                    }}
-                    className={`min-h-[46px] rounded-2xl border-2 font-extrabold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      active
-                        ? 'bg-slate-900 border-slate-900 text-white shadow-[0_4px_0_#334155]'
-                        : 'bg-white border-[#D7E3F4] text-slate-700 hover:border-[#60A5FA]'
-                    }`}
-                  >
-                    <span className="text-lg font-black">{letter}</span>
-                    <span className="text-xs font-semibold opacity-80">Place {letter}</span>
-                  </button>
-                );
-              })}
+            {/* Effortless S / O Picker */}
+            <div
+              className={`w-full ${
+                effectiveGridSize === 10 ? 'max-w-[500px]' : 'max-w-[430px]'
+              } flex flex-col gap-1.5`}
+            >
+              <div className="grid grid-cols-2 gap-2.5">
+                {(['S', 'O'] as SosLetter[]).map((letter) => {
+                  const active = selectedLetter === letter;
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setSelectedLetter(letter);
+                      }}
+                      className={`min-h-[46px] rounded-2xl border-2 font-extrabold text-sm flex items-center justify-center gap-2 transition-all active:translate-y-0.5 cursor-pointer ${
+                        active
+                          ? letter === 'S'
+                            ? 'bg-rose-600 border-rose-700 text-white shadow-[0_4px_0_#9F1239]'
+                            : 'bg-blue-600 border-blue-700 text-white shadow-[0_4px_0_#1D4ED8]'
+                          : 'bg-white border-[#D7E3F4] text-slate-700 hover:border-[#60A5FA]'
+                      }`}
+                    >
+                      <span className="text-lg font-black">{letter}</span>
+                      <span className="text-xs font-semibold opacity-90">Place {letter}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-center text-slate-500">
+                Tip: Tap <strong>Space</strong> to flip S/O or right-click any square to place{' '}
+                <strong>{selectedLetter === 'S' ? 'O' : 'S'}</strong> directly.
+              </p>
             </div>
 
-            {/* 5x5 or 6x6 SOS Grid with SVG Line Overlays */}
-            <div className="relative w-full max-w-[430px] aspect-square rounded-3xl bg-[#E6EFFA] border-2 border-[#C7DAEE] p-3 sm:p-3.5 shadow-[0_8px_0_#C7DAEE]">
+            {/* Interactive 5x5 / 6x6 / 10x10 Grid */}
+            <div
+              className={`relative w-full ${
+                effectiveGridSize === 10 ? 'max-w-[500px] p-2 sm:p-3' : 'max-w-[430px] p-3 sm:p-3.5'
+              } aspect-square rounded-3xl bg-[#E6EFFA] border-2 border-[#C7DAEE] shadow-[0_8px_0_#C7DAEE]`}
+            >
+              {comboBurst && (
+                <div
+                  key={comboBurst.id}
+                  className={`pointer-events-none absolute left-1/2 top-1/2 z-20 px-4 py-2 rounded-2xl text-sm font-black text-white shadow-lg flex items-center gap-1.5 whitespace-nowrap animate-score-float ${
+                    comboBurst.tone === 'p1' ? 'bg-rose-600' : 'bg-blue-600'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>{comboBurst.text}</span>
+                </div>
+              )}
+
               <div
-                className="grid gap-1.5 sm:gap-2 w-full h-full"
+                className={`grid w-full h-full ${
+                  effectiveGridSize === 10 ? 'gap-0.5 sm:gap-1' : 'gap-1.5 sm:gap-2'
+                }`}
                 style={{
                   gridTemplateColumns: `repeat(${effectiveGridSize}, minmax(0, 1fr))`,
                   gridTemplateRows: `repeat(${effectiveGridSize}, minmax(0, 1fr))`,
@@ -1207,28 +1460,58 @@ export const SosGame: React.FC<SosGameProps> = ({
               >
                 {activeBoard.map((cell, idx) => {
                   const clickable = canHumanMove && cell === '';
+                  const isFresh = lastPlacedIndex === idx && cell !== '';
+
                   return (
                     <button
                       key={idx}
                       type="button"
                       disabled={!clickable}
                       onClick={() => handleCellPress(idx)}
+                      onContextMenu={(e) => {
+                        if (!clickable) return;
+                        e.preventDefault();
+                        void handleCellPress(idx, selectedLetter === 'S' ? 'O' : 'S');
+                      }}
                       aria-label={`Row ${Math.floor(idx / effectiveGridSize) + 1} Col ${(idx % effectiveGridSize) + 1}${cell ? `, ${cell}` : ', empty'}`}
-                      className={`relative rounded-xl flex items-center justify-center font-black transition-all duration-100 select-none ${
-                        effectiveGridSize === 5 ? 'text-2xl sm:text-3xl' : 'text-xl sm:text-2xl'
+                      className={`group relative flex items-center justify-center font-black transition-all duration-100 select-none ${
+                        effectiveGridSize === 10
+                          ? 'rounded-md sm:rounded-lg text-xs sm:text-base'
+                          : effectiveGridSize === 6
+                            ? 'rounded-xl text-xl sm:text-2xl'
+                            : 'rounded-xl text-2xl sm:text-3xl'
                       } ${
                         cell
-                          ? 'bg-white border-2 border-[#D7E3F4] shadow-[0_3px_0_#D7E3F4]'
+                          ? effectiveGridSize === 10
+                            ? 'bg-white border border-[#D7E3F4] shadow-[0_2px_0_#D7E3F4]'
+                            : 'bg-white border-2 border-[#D7E3F4] shadow-[0_3px_0_#D7E3F4]'
                           : clickable
-                            ? 'bg-white/95 hover:bg-white border-2 border-[#D7E3F4] hover:border-[#60A5FA] shadow-[0_3px_0_#D7E3F4] active:translate-y-0.5 cursor-pointer'
-                            : 'bg-white/75 border-2 border-[#E2E8F0] cursor-default'
+                            ? effectiveGridSize === 10
+                              ? 'bg-white/95 hover:bg-white border border-[#D7E3F4] hover:border-[#60A5FA] shadow-[0_2px_0_#D7E3F4] active:translate-y-0.5 cursor-pointer'
+                              : 'bg-white/95 hover:bg-white border-2 border-[#D7E3F4] hover:border-[#60A5FA] shadow-[0_3px_0_#D7E3F4] active:translate-y-0.5 cursor-pointer'
+                            : effectiveGridSize === 10
+                              ? 'bg-white/75 border border-[#E2E8F0] cursor-default'
+                              : 'bg-white/75 border-2 border-[#E2E8F0] cursor-default'
                       }`}
                     >
-                      {cell && (
-                        <span className={cell === 'S' ? 'text-rose-600' : 'text-blue-600'}>
+                      {cell ? (
+                        <span
+                          className={`${cell === 'S' ? 'text-rose-600' : 'text-blue-600'} ${
+                            isFresh ? 'animate-mark-pop' : ''
+                          }`}
+                        >
                           {cell}
                         </span>
-                      )}
+                      ) : clickable ? (
+                        <span
+                          className={`opacity-0 group-hover:opacity-25 transition-opacity ${
+                            selectedLetter === 'S' ? 'text-rose-600' : 'text-blue-600'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          {selectedLetter}
+                        </span>
+                      ) : null}
                     </button>
                   );
                 })}
@@ -1238,7 +1521,11 @@ export const SosGame: React.FC<SosGameProps> = ({
               {activeLines.length > 0 && (
                 <svg
                   viewBox={`0 0 ${svgViewSize} ${svgViewSize}`}
-                  className="pointer-events-none absolute inset-3 sm:inset-3.5 w-[calc(100%-1.5rem)] sm:w-[calc(100%-1.75rem)] h-[calc(100%-1.5rem)] sm:h-[calc(100%-1.75rem)]"
+                  className={`pointer-events-none absolute ${
+                    effectiveGridSize === 10
+                      ? 'inset-2 sm:inset-3 w-[calc(100%-1rem)] sm:w-[calc(100%-1.5rem)] h-[calc(100%-1rem)] sm:h-[calc(100%-1.5rem)]'
+                      : 'inset-3 sm:inset-3.5 w-[calc(100%-1.5rem)] sm:w-[calc(100%-1.75rem)] h-[calc(100%-1.5rem)] sm:h-[calc(100%-1.75rem)]'
+                  }`}
                   aria-hidden="true"
                 >
                   {activeLines.map((line, idx) => {
@@ -1254,8 +1541,8 @@ export const SosGame: React.FC<SosGameProps> = ({
                         x2={c2 * 100 + 50}
                         y2={r2 * 100 + 50}
                         stroke={line.owner === 1 ? '#F43F5E' : '#2563EB'}
-                        strokeOpacity="0.72"
-                        strokeWidth="12"
+                        strokeOpacity="0.68"
+                        strokeWidth={effectiveGridSize === 10 ? '14' : '12'}
                         strokeLinecap="round"
                       />
                     );
@@ -1265,7 +1552,11 @@ export const SosGame: React.FC<SosGameProps> = ({
             </div>
 
             {isFinished && effectiveWinnerSymbol && effectiveWinnerSymbol !== 'DRAW' && (
-              <div className="w-full max-w-[430px] text-center">
+              <div
+                className={`w-full ${
+                  effectiveGridSize === 10 ? 'max-w-[500px]' : 'max-w-[430px]'
+                } text-center`}
+              >
                 {authUser ? (
                   <p className="text-xs font-semibold text-emerald-600">
                     {historySaved ? 'Result saved to your Match History.' : 'Saving match...'}
@@ -1296,7 +1587,7 @@ export const SosGame: React.FC<SosGameProps> = ({
           <span aria-hidden="true">·</span>
           <span>{effectiveGridSize}×{effectiveGridSize} Grid</span>
           <span aria-hidden="true">·</span>
-          <span>Keys: S / O</span>
+          <span>S/O or Space to flip</span>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -1327,6 +1618,43 @@ export const SosGame: React.FC<SosGameProps> = ({
           </button>
         </div>
       </div>
+
+      {isFinished && !dismissedOutcomeModal && modalOutcomeData && (
+        <MatchOutcomeOverlay
+          outcome={modalOutcomeData.outcome}
+          title={modalOutcomeData.title}
+          subtitle={modalOutcomeData.subtitle}
+          scoreSummary={modalOutcomeData.scoreSummary}
+          streakInfo={streakInfo}
+          primaryActionLabel={
+            playMode !== 'online'
+              ? 'Play Again'
+              : canRematchSameRoom
+                ? 'Play Again'
+                : 'New Room'
+          }
+          primaryActionBusy={onlineBusy}
+          secondaryActionLabel={playMode === 'online' ? 'Leave Room' : undefined}
+          authUser={authUser}
+          historySaved={historySaved}
+          canSaveHistory={effectiveWinnerSymbol !== 'DRAW'}
+          onPrimaryAction={() => {
+            if (playMode !== 'online') {
+              resetLocalMatch(true);
+            } else if (canRematchSameRoom) {
+              void handleRematchOnline();
+            } else {
+              void handleCreateRoom();
+            }
+          }}
+          onSecondaryAction={playMode === 'online' ? handleLeaveRoom : undefined}
+          onInspectBoard={() => setDismissedOutcomeModal(true)}
+          onGoogleSignInAndSave={async () => {
+            const user = await onGoogleSignIn();
+            if (user) await saveCurrentSosMatch(user);
+          }}
+        />
+      )}
     </div>
   );
 };

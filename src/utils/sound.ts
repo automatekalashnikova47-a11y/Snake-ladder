@@ -453,6 +453,48 @@ class SoundEngine {
       osc.stop(t + 0.22);
     });
   }
+  public playComboScore(comboCount: number): void {
+    const audio = this.getOutput();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+    const semitoneBoost = Math.min(6, Math.max(0, comboCount - 1));
+    const multiplier = Math.pow(2, semitoneBoost / 12);
+    const notes = comboCount >= 2 ? [587.33, 739.99, 880, 1174.66] : [587.33, 783.99, 1046.5];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.06;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq * multiplier, t);
+      gain.gain.setValueAtTime(0.28, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.24);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.26);
+    });
+  }
+
+  public playDefeat(): void {
+    const audio = this.getOutput();
+    if (!audio) return;
+    const { ctx, out } = audio;
+    const now = ctx.currentTime;
+    [392, 329.63, 261.63].forEach((freq, idx) => {
+      const t = now + idx * 0.12;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+      osc.connect(gain);
+      gain.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.36);
+    });
+  }
 }
 
 export const soundEngine = new SoundEngine();

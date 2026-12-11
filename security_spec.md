@@ -5,7 +5,7 @@
 2. Room creation strictly validates schema keys (`hasAll` + `hasOnly`), starting state (`status == 'waiting'`, `turnCount == 1` / `round == 1`), and server timestamps (`request.time`).
 3. Room `list` queries are completely disabled (`allow list: if false`) on all room collections so rooms cannot be enumerated or scraped.
 4. Player documents (`/rooms/{roomId}/players/{playerId}`) enforce `getAfter` atomicity on creation/rematch resets, immutable seat/palette/join timestamps, and action-scoped updates.
-5. Game rooms validate bounded board strings (`^[XO.]{9}$` for XOX, `^[SO.]{25,36}$` for SOS), RPS move enums (`rock | paper | scissors`), immutable `hostId`/`variant`/`createdAt`, single-guest joining, host room closing, forfeit/timeout completion, and strict same-room rematch transitions when `status == 'finished'` and `winnerName != 'Room Closed'`.
+5. Game rooms validate bounded board strings (`^[XO.]{9}$` for XOX, `^[SO.]{25,100}$` for SOS 5×5, 6×6, and 10×10), RPS move enums (`rock | paper | scissors`), immutable `hostId`/`variant`/`createdAt`, single-guest joining, host room closing, forfeit/timeout completion, and strict same-room rematch transitions when `status == 'finished'` and `winnerName != 'Room Closed'`.
 6. Closed rooms (`winnerName == 'Room Closed'`) are permanently locked against all further updates.
 7. Match History (`/users/{userId}/history/{matchId}`) is strictly private and requires verified Google authentication (`request.auth.uid == userId && request.auth.token.email_verified == true`).
 

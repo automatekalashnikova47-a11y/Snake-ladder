@@ -1,14 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Play, Dice5, Grid3X3, ArrowRight, Search, X, Type, Hand } from 'lucide-react';
+import { Play, Dice5, Grid3X3, ArrowRight, Search, X, Type, Hand, Flame } from 'lucide-react';
 import { PortalView } from '../types/game';
 import { soundEngine } from '../utils/sound';
+import { getArcadeStreaks } from '../utils/streaks';
 
 interface PortalHomeProps {
   onSelectGame: (game: Exclude<PortalView, 'home'>) => void;
 }
 
+type CategoryFilter = 'all' | 'board' | 'duel';
+
 interface GameCatalogItem {
   id: Exclude<PortalView, 'home'>;
+  category: Exclude<CategoryFilter, 'all'>;
   title: string;
   meta: string;
   description: string;
@@ -23,6 +27,7 @@ interface GameCatalogItem {
 const GAMES_CATALOG: GameCatalogItem[] = [
   {
     id: 'snakes',
+    category: 'board',
     title: 'Snakes & Ladders',
     meta: '2–4 Players · Classic & Wild Boards · Shield & Fate Tiles',
     description:
@@ -37,6 +42,7 @@ const GAMES_CATALOG: GameCatalogItem[] = [
   },
   {
     id: 'xox',
+    category: 'duel',
     title: 'XOX Arena',
     meta: '1–2 Players · Classic & Infinite Bolt · Smart Bot & Online',
     description:
@@ -51,20 +57,22 @@ const GAMES_CATALOG: GameCatalogItem[] = [
   },
   {
     id: 'sos',
+    category: 'board',
     title: 'SOS Strategy',
-    meta: '1–2 Players · 5×5 & 6×6 Grids · Bonus Turn Scoring',
+    meta: '1–2 Players · 5×5, 6×6 & 10×10 Grids · Bonus Turn Scoring',
     description:
-      'Place S or O on any square to complete SOS lines in any direction. Score points and earn bonus turns!',
+      'Place S or O on any square to complete SOS lines in any direction. Chain combos and claim bonus turns!',
     ctaLabel: 'Play SOS',
     ctaClass:
       'bg-amber-500 hover:bg-amber-600 text-white shadow-[0_4px_0_#B45309] active:shadow-[0_2px_0_#B45309]',
     imageSrc: './src/assets/images/cover_sos_arena_1797002882357.jpg',
     imageAlt: 'SOS letter grid strategy game artwork',
     fallbackGradient: 'from-amber-400 to-rose-500',
-    keywords: 'sos strategy letters grid 5x5 6x6 bot online multiplayer',
+    keywords: 'sos strategy letters grid 5x5 6x6 10x10 bot online multiplayer',
   },
   {
     id: 'rps',
+    category: 'duel',
     title: 'Rock Paper Scissors',
     meta: '1–2 Players · Secret Blind Pick · First to 3 or 5',
     description:
@@ -81,58 +89,116 @@ const GAMES_CATALOG: GameCatalogItem[] = [
 
 export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const streaks = useMemo(() => getArcadeStreaks(), []);
 
   const filteredGames = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return GAMES_CATALOG;
-    return GAMES_CATALOG.filter(
-      (game) =>
+    return GAMES_CATALOG.filter((game) => {
+      const matchesCat = categoryFilter === 'all' || game.category === categoryFilter;
+      if (!matchesCat) return false;
+      if (!q) return true;
+      return (
         game.title.toLowerCase().includes(q) ||
         game.description.toLowerCase().includes(q) ||
         game.keywords.includes(q)
-    );
-  }, [searchQuery]);
+      );
+    });
+  }, [categoryFilter, searchQuery]);
 
   return (
     <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-6">
-      {/* Poki-Style Game Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-baseline gap-3">
-          <h1
-            className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"
-            style={{ fontFamily: 'var(--font-display)' }}
-          >
-            Arcade Games
-          </h1>
-          <span className="text-xs font-medium text-slate-500 tabular-nums">
-            {filteredGames.length} {filteredGames.length === 1 ? 'game' : 'games'}
-          </span>
+      {/* Poki-Style Game Search & Category Header */}
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-baseline gap-3">
+              <h1
+                className="text-2xl sm:text-3xl font-extrabold text-slate-900 tracking-tight"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Arcade Games
+              </h1>
+              <span className="text-xs font-medium text-slate-500 tabular-nums">
+                {filteredGames.length} {filteredGames.length === 1 ? 'game' : 'games'}
+              </span>
+            </div>
+
+            {streaks.totalMatches > 0 && (
+              <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-600">
+                {streaks.currentStreak >= 1 && (
+                  <>
+                    <span className="inline-flex items-center gap-1 text-amber-600 font-extrabold">
+                      <Flame className="w-3.5 h-3.5 fill-amber-500 text-amber-600" />
+                      <span>{streaks.currentStreak} Win Streak</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                <span className="tabular-nums">Best: {streaks.bestStreak}</span>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">{streaks.totalWins} Wins</span>
+              </p>
+            )}
+          </div>
+
+          <div className="relative w-full sm:w-[360px]">
+            <Search
+              className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search games (Snakes, XOX, SOS, RPS...)"
+              aria-label="Search games"
+              className="w-full min-h-[44px] rounded-2xl bg-white pl-10 pr-10 py-2 text-sm font-semibold text-slate-900 placeholder:text-slate-400 border border-[#D7E3F4] shadow-[0_3px_0_#D7E3F4] focus:outline-none focus:border-[#0066FF]"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-[360px]">
-          <Search
-            className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search games (Snakes, XOX, SOS, RPS...)"
-            aria-label="Search games"
-            className="w-full min-h-[44px] rounded-2xl bg-white pl-10 pr-10 py-2 text-sm font-semibold text-slate-900 placeholder:text-slate-400 border border-[#D7E3F4] shadow-[0_3px_0_#D7E3F4] focus:outline-none focus:border-[#0066FF]"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
+        {/* Category Filter Buttons */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5" role="group" aria-label="Filter games by category">
+          {(
+            [
+              { id: 'all', label: 'All Games' },
+              { id: 'board', label: 'Board & Grid' },
+              { id: 'duel', label: 'Quick Duel' },
+            ] as const
+          ).map((tab) => {
+            const active = categoryFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  soundEngine.unlock();
+                  soundEngine.playUiClick();
+                  setCategoryFilter(tab.id);
+                }}
+                aria-pressed={active}
+                className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-extrabold border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-[#0066FF] text-white border-[#0066FF] shadow-[0_3px_0_#0044AA]'
+                    : 'bg-white text-slate-600 hover:text-slate-900 border-[#D7E3F4] hover:border-[#93C5FD]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -140,14 +206,17 @@ export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
       {filteredGames.length === 0 ? (
         <div className="rounded-3xl bg-white border border-[#D7E3F4] shadow-[0_8px_0_#D7E3F4] p-10 text-center flex flex-col items-center gap-3">
           <p className="text-base font-bold text-slate-900">
-            No games matched &ldquo;{searchQuery.trim()}&rdquo;
+            No games matched {searchQuery.trim() ? `“${searchQuery.trim()}”` : 'this filter'}
           </p>
           <p className="text-sm text-slate-500">
             Try searching for Snakes, XOX, SOS, or Rock Paper Scissors.
           </p>
           <button
             type="button"
-            onClick={() => setSearchQuery('')}
+            onClick={() => {
+              setSearchQuery('');
+              setCategoryFilter('all');
+            }}
             className="mt-1 min-h-[42px] px-5 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-bold shadow-[0_3px_0_#0044AA] cursor-pointer"
           >
             Show All Games
@@ -157,6 +226,7 @@ export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
           {filteredGames.map((game) => {
             const imgFailed = Boolean(failedImages[game.id]);
+            const gameWins = streaks.perGameWins[game.id] || 0;
             return (
               <article
                 key={game.id}
@@ -206,7 +276,10 @@ export const PortalHome: React.FC<PortalHomeProps> = ({ onSelectGame }) => {
                     >
                       {game.title}
                     </h2>
-                    <p className="text-xs text-slate-500 mt-1.5">{game.meta}</p>
+                    <p className="text-xs text-slate-500 mt-1.5">
+                      {game.meta}
+                      {gameWins > 0 ? ` · ${gameWins} ${gameWins === 1 ? 'win' : 'wins'}` : ''}
+                    </p>
                     <p className="text-sm text-slate-600 mt-2.5 leading-relaxed">
                       {game.description}
                     </p>

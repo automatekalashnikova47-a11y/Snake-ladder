@@ -66,6 +66,7 @@ import {
   PortalView,
 } from './types/game';
 import { soundEngine } from './utils/sound';
+import { ArcadeStreakSummary, recordArcadeOutcome } from './utils/streaks';
 
 function createDefaultPlayers(): PlayerConfig[] {
   return PLAYER_PALETTES.map((palette, idx) => ({
@@ -168,6 +169,7 @@ export default function App() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historySaved, setHistorySaved] = useState(false);
+  const [snakesStreakInfo, setSnakesStreakInfo] = useState<ArcadeStreakSummary | null>(null);
 
   const localPlayerId = guestPlayerId;
 
@@ -180,6 +182,7 @@ export default function App() {
   const lastRemoteActionRef = useRef<string>('');
   const localCommittedActionRef = useRef<string>('');
   const savedMatchKeyRef = useRef<string>('');
+  const snakesStreakKeyRef = useRef<string>('');
   const turnInFlightRef = useRef(false);
   const onlineRoomRef = useRef<OnlineRoomDoc | null>(null);
   onlineRoomRef.current = onlineRoom;
@@ -275,12 +278,14 @@ export default function App() {
         ) {
           lastRemoteActionRef.current = room.lastActionId;
           savedMatchKeyRef.current = '';
+          snakesStreakKeyRef.current = '';
           skippedTurnKeyRef.current = '';
           turnInFlightRef.current = false;
           setIsRolling(false);
           setIsAnimatingMove(false);
           setMoveLog([]);
           setWinner(null);
+          setSnakesStreakInfo(null);
           setHistorySaved(false);
           setPortalView('snakes');
           setGameState('PLAYING');
@@ -477,6 +482,24 @@ export default function App() {
     [effectivePresetKey, isOnlinePlaying, localPlayerId, onlineRoom, turnCount]
   );
 
+  const recordSnakesStreak = useCallback(
+    (winPlayer: PlayerState, onlineMode: boolean, roomCode: string, turn: number) => {
+      const key = `${winPlayer.config.id}-${turn}-${roomCode || 'local'}`;
+      if (snakesStreakKeyRef.current === key) return;
+      snakesStreakKeyRef.current = key;
+      const didWin = onlineMode
+        ? winPlayer.config.id === localPlayerId
+        : !winPlayer.config.isBot;
+      if (didWin) {
+        soundEngine.playVictory();
+      } else {
+        soundEngine.playDefeat();
+      }
+      setSnakesStreakInfo(recordArcadeOutcome('snakes', didWin ? 'win' : 'loss'));
+    },
+    [localPlayerId]
+  );
+
   useEffect(() => {
     if (playMode !== 'online' || !onlineRoom || onlineRoom.status !== 'finished') {
       return;
@@ -493,14 +516,14 @@ export default function App() {
     const winPlayer =
       mapped.find((p) => p.config.id === onlineRoom.winnerId) || mapped[0] || null;
     if (winPlayer && gameStateRef.current !== 'GAME_OVER') {
-      soundEngine.playVictory();
+      recordSnakesStreak(winPlayer, true, onlineRoom.code, onlineRoom.turnCount);
       setWinner(winPlayer);
       setGameState('GAME_OVER');
       if (authUser) {
         saveCurrentMatchForUser(authUser, winPlayer, mapped);
       }
     }
-  }, [authUser, onlinePlayers, onlineRoom, playMode, saveCurrentMatchForUser]);
+  }, [authUser, onlinePlayers, onlineRoom, playMode, recordSnakesStreak, saveCurrentMatchForUser]);
 
   const showCallout = useCallback((tile: number, text: string, tone: BoardCallout['tone']) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -625,7 +648,9 @@ export default function App() {
       turnInFlightRef.current = false;
       fateResolveRef.current = null;
       savedMatchKeyRef.current = '';
+      snakesStreakKeyRef.current = '';
       setHistorySaved(false);
+      setSnakesStreakInfo(null);
       setFatePrompt(null);
       setPlayMode('local');
       setActiveRoomCode(null);
@@ -657,7 +682,9 @@ export default function App() {
     turnInFlightRef.current = false;
     fateResolveRef.current = null;
     savedMatchKeyRef.current = '';
+    snakesStreakKeyRef.current = '';
     setHistorySaved(false);
+    setSnakesStreakInfo(null);
     setFatePrompt(null);
     setIsRolling(false);
     setIsAnimatingMove(false);
@@ -1185,7 +1212,7 @@ export default function App() {
         });
 
         if (wonMatch) {
-          soundEngine.playVictory();
+          recordSnakesStreak(updatedPlayerObj, true, onlineRoom.code, turnCount + 1);
           setWinner(updatedPlayerObj);
           setGameState('GAME_OVER');
           if (authUser) {
@@ -1206,7 +1233,7 @@ export default function App() {
     }
 
     if (wonMatch) {
-      soundEngine.playVictory();
+      recordSnakesStreak(updatedPlayerObj, false, '', turnCount);
       setWinner(updatedPlayerObj);
       setStatusMessage(summaryText);
       setIsAnimatingMove(false);
@@ -1250,6 +1277,7 @@ export default function App() {
     onlinePlayers,
     onlineRoom,
     players,
+    recordSnakesStreak,
     saveCurrentMatchForUser,
     showCallout,
     triggerShake,
@@ -1886,6 +1914,12 @@ export default function App() {
               onlineRoom.playerIds.length >= 2 &&
               onlineRoom.winnerName !== 'Room Closed'
           )}
+          didLocalPlayerWin={
+            isOnlinePlaying
+              ? winner.config.id === localPlayerId
+              : !winner.config.isBot
+          }
+          streakInfo={snakesStreakInfo}
           authUser={authUser}
           historySaved={historySaved}
           onGoogleSignInAndSave={handleGoogleSignInAndSave}

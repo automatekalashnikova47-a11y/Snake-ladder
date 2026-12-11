@@ -836,7 +836,7 @@ export async function commitSosMove(params: {
       board: params.board,
       hostScore: params.hostScore,
       guestScore: params.guestScore,
-      scoredLines: params.scoredLines.slice(0, 700),
+      scoredLines: params.scoredLines.slice(0, 3200),
       activePlayerId: params.activePlayerId,
       turnCount: params.turnCount,
       status: params.status,
