@@ -5,6 +5,7 @@ import { GameBoard } from './components/GameBoard';
 import { PauseModal, VictoryModal } from './components/Modals';
 import { TitleScreen } from './components/TitleScreen';
 import { TokenIcon } from './components/TokenIcon';
+import tabletopTextureUrl from './assets/images/tabletop_walnut_surface_1796971294855.jpg';
 import {
   BOARD_PRESETS,
   buildSnakeCurve,
@@ -536,7 +537,7 @@ export default function App() {
         aria-hidden="true"
       />
       <img
-        src="/src/assets/images/tabletop_walnut_surface_1796971294855.jpg"
+        src={tabletopTextureUrl}
         alt=""
         referrerPolicy="no-referrer"
         onError={(e) => {
