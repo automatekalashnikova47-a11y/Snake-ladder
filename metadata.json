@@ -1,0 +1,6 @@
+{
+  "name": "Serpent & Rung",
+  "description": "A tactile tabletop Snakes and Ladders board game for solo play against bots or local pass-and-play.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
