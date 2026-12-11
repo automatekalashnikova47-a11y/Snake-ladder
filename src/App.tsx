@@ -17,8 +17,10 @@ import {
   PauseModal,
   VictoryModal,
 } from './components/Modals';
+import { PortalHome } from './components/PortalHome';
 import { TitleScreen } from './components/TitleScreen';
 import { TokenIcon } from './components/TokenIcon';
+import { XoxGame } from './components/XoxGame';
 import {
   BOARD_PRESETS,
   buildSnakeCurve,
@@ -54,6 +56,7 @@ import {
   PlayerConfig,
   PlayerState,
   PlayMode,
+  PortalView,
 } from './types/game';
 import { soundEngine } from './utils/sound';
 
@@ -106,6 +109,7 @@ function mapOnlinePlayers(onlinePlayers: OnlineRoomPlayerDoc[]): PlayerState[] {
 }
 
 export default function App() {
+  const [portalView, setPortalView] = useState<PortalView>('home');
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [playMode, setPlayMode] = useState<PlayMode>('local');
   const [settings, setSettings] = useState<GameSettings>(() => ({
@@ -140,6 +144,7 @@ export default function App() {
   const [guestPlayerId] = useState(() => getOrCreateGuestPlayerId());
   const [onlineName, setOnlineName] = useState('Guest Player');
   const [joinCodeInput, setJoinCodeInput] = useState('');
+  const [xoxInitialCode, setXoxInitialCode] = useState('');
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [onlineRoom, setOnlineRoom] = useState<OnlineRoomDoc | null>(null);
   const [onlinePlayers, setOnlinePlayers] = useState<OnlineRoomPlayerDoc[]>([]);
@@ -159,22 +164,32 @@ export default function App() {
   const matchEpochRef = useRef(0);
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
+  const portalViewRef = useRef<PortalView>(portalView);
+  portalViewRef.current = portalView;
   const fateResolveRef = useRef<((choice: 'boost' | 'shield' | 'bonus') => void) | null>(null);
   const lastRemoteActionRef = useRef<string>('');
   const localCommittedActionRef = useRef<string>('');
   const savedMatchKeyRef = useRef<string>('');
 
-  // Parse ?room=CODE invite query param on mount
+  // Parse ?game=xox&room=CODE or ?room=CODE invite query param on mount
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
+      const gameParam = params.get('game');
       const roomParam = params.get('room');
-      if (roomParam) {
-        const cleaned = roomParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-        if (cleaned.length === 6) {
-          setPlayMode('online');
-          setJoinCodeInput(cleaned);
-        }
+      const cleaned = roomParam
+        ? roomParam.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
+        : '';
+
+      if (gameParam === 'xox') {
+        setPortalView('xox');
+        if (cleaned.length === 6) setXoxInitialCode(cleaned);
+      } else if (cleaned.length === 6) {
+        setPortalView('snakes');
+        setPlayMode('online');
+        setJoinCodeInput(cleaned);
+      } else if (gameParam === 'snakes') {
+        setPortalView('snakes');
       }
     } catch {
       // ignore URL parsing errors
@@ -194,7 +209,6 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Load Match History when signed in and history modal opens
   const refreshMatchHistory = useCallback(async (user: User) => {
     setHistoryLoading(true);
     setHistoryError(null);
@@ -214,7 +228,7 @@ export default function App() {
     }
   }, [showHistoryModal, authUser, refreshMatchHistory]);
 
-  // Live Firestore room subscription (works without login!)
+  // Live Firestore Snakes & Ladders room subscription (works without login!)
   useEffect(() => {
     if (!activeRoomCode) {
       return;
@@ -238,6 +252,7 @@ export default function App() {
           setMoveLog([]);
           setWinner(null);
           setHistorySaved(false);
+          setPortalView('snakes');
           setGameState('PLAYING');
         }
 
@@ -306,7 +321,6 @@ export default function App() {
 
   const activePlayer = displayPlayers[effectiveActiveIndex] || displayPlayers[0];
 
-  // Auto-save Match History when game ends AND user is signed in with Google
   const saveCurrentMatchForUser = useCallback(
     async (user: User, winPlayer: PlayerState, allPlayers: PlayerState[]) => {
       const key = `${winPlayer.config.id}-${turnCount}-${onlineRoom?.code || 'local'}`;
@@ -335,13 +349,12 @@ export default function App() {
         });
         setHistorySaved(true);
       } catch {
-        // non-fatal if offline
+        // non-fatal
       }
     },
     [effectivePresetKey, isOnlinePlaying, localPlayerId, onlineRoom, turnCount]
   );
 
-  // Sync online game over and save history if signed in
   useEffect(() => {
     if (playMode !== 'online' || !onlineRoom || onlineRoom.status !== 'finished') {
       return;
@@ -501,6 +514,7 @@ export default function App() {
       setMoveLog([]);
       setWinner(null);
       setStatusMessage(`${freshPlayers[0].config.name}'s turn — Roll the dice.`);
+      setPortalView('snakes');
       setGameState('PLAYING');
       soundEngine.playUiClick();
     },
@@ -528,6 +542,31 @@ export default function App() {
     setGameState('TITLE_MENU');
     soundEngine.playUiClick();
   }, [playMode]);
+
+  const navigatePortal = useCallback(
+    (view: PortalView, roomCode?: string) => {
+      soundEngine.unlock();
+      soundEngine.playUiClick();
+      if (view === 'home') {
+        if (gameStateRef.current !== 'TITLE_MENU') {
+          handleQuitToTitle();
+        }
+        setPortalView('home');
+        return;
+      }
+      if (view === 'xox') {
+        if (roomCode) setXoxInitialCode(roomCode);
+        setPortalView('xox');
+        return;
+      }
+      if (roomCode) {
+        setPlayMode('online');
+        setJoinCodeInput(roomCode);
+      }
+      setPortalView('snakes');
+    },
+    [handleQuitToTitle]
+  );
 
   const handleGoogleSignIn = async (): Promise<User | null> => {
     setHistoryError(null);
@@ -622,6 +661,7 @@ export default function App() {
 
   const executeTurn = useCallback(async () => {
     if (
+      portalViewRef.current !== 'snakes' ||
       gameStateRef.current !== 'PLAYING' ||
       isRolling ||
       isAnimatingMove ||
@@ -1030,6 +1070,7 @@ export default function App() {
 
   useEffect(() => {
     if (
+      portalView !== 'snakes' ||
       isOnlinePlaying ||
       gameState !== 'PLAYING' ||
       isRolling ||
@@ -1052,6 +1093,7 @@ export default function App() {
     isAnimatingMove,
     isOnlinePlaying,
     isRolling,
+    portalView,
     winner,
   ]);
 
@@ -1074,20 +1116,23 @@ export default function App() {
           setShowHistoryModal(false);
           return;
         }
-        if (gameStateRef.current === 'PLAYING') {
-          e.preventDefault();
-          soundEngine.playUiClick();
-          setGameState('PAUSED');
-        } else if (gameStateRef.current === 'PAUSED') {
-          e.preventDefault();
-          soundEngine.playUiClick();
-          setGameState('PLAYING');
+        if (portalViewRef.current === 'snakes') {
+          if (gameStateRef.current === 'PLAYING') {
+            e.preventDefault();
+            soundEngine.playUiClick();
+            setGameState('PAUSED');
+          } else if (gameStateRef.current === 'PAUSED') {
+            e.preventDefault();
+            soundEngine.playUiClick();
+            setGameState('PLAYING');
+          }
         }
         return;
       }
 
       if (
         e.key === 'Enter' &&
+        portalViewRef.current === 'snakes' &&
         gameStateRef.current === 'TITLE_MENU' &&
         playMode === 'local'
       ) {
@@ -1096,7 +1141,11 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'Space' && gameStateRef.current === 'PLAYING') {
+      if (
+        e.code === 'Space' &&
+        portalViewRef.current === 'snakes' &&
+        gameStateRef.current === 'PLAYING'
+      ) {
         e.preventDefault();
         const myTurnOnline =
           !isOnlinePlaying || activePlayer?.config.id === localPlayerId;
@@ -1144,19 +1193,110 @@ export default function App() {
       : null;
 
   return (
-    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#0B0E14] text-slate-100">
-      {/* Bold Modern Obsidian Studio Backdrop */}
-      <div
-        className="fixed inset-0 pointer-events-none"
-        style={{
-          background:
-            'radial-gradient(circle at 25% 20%, rgba(245, 158, 11, 0.08) 0%, transparent 45%), radial-gradient(circle at 80% 80%, rgba(37, 99, 235, 0.08) 0%, transparent 50%), #0B0E14',
-        }}
-        aria-hidden="true"
-      />
+    <div className="relative min-h-dvh w-full overflow-x-hidden bg-[#F1F6FC] text-slate-900 flex flex-col">
+      {/* Poki-Style Clean 3-Zone Portal Header */}
+      <header className="sticky top-0 z-30 w-full bg-white/95 backdrop-blur-sm border-b border-[#D7E3F4]">
+        <div className="max-w-[1160px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
+          {/* Zone 1: Single-line Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => navigatePortal('home')}
+            className="flex items-center gap-2.5 text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 whitespace-nowrap shrink-0 cursor-pointer"
+            style={{ fontFamily: 'var(--font-display)' }}
+          >
+            <svg
+              width="32"
+              height="32"
+              viewBox="0 0 64 64"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              className="shrink-0"
+              aria-hidden="true"
+            >
+              <rect width="64" height="64" rx="16" fill="#0066FF" />
+              <rect x="13" y="13" width="38" height="38" rx="10" fill="#FFFFFF" />
+              <circle cx="24" cy="24" r="3.6" fill="#0066FF" />
+              <circle cx="40" cy="24" r="3.6" fill="#0066FF" />
+              <circle cx="32" cy="32" r="3.6" fill="#F43F5E" />
+              <circle cx="24" cy="40" r="3.6" fill="#0066FF" />
+              <circle cx="40" cy="40" r="3.6" fill="#0066FF" />
+            </svg>
+            <span>Reclan Dice</span>
+          </button>
 
-      <main className="relative z-10 min-h-dvh w-full">
-        {gameState === 'TITLE_MENU' ? (
+          {/* Zone 2: Concise Single-Line Navigation Links */}
+          <nav
+            aria-label="Arcade Games"
+            className="flex items-center gap-4 sm:gap-7 text-xs sm:text-sm font-bold overflow-x-auto"
+          >
+            <button
+              type="button"
+              onClick={() => navigatePortal('home')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                portalView === 'home'
+                  ? 'border-[#0066FF] text-[#0066FF]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All Games
+            </button>
+            <button
+              type="button"
+              onClick={() => navigatePortal('snakes')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                portalView === 'snakes'
+                  ? 'border-[#0066FF] text-[#0066FF]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Snakes &amp; Ladders
+            </button>
+            <button
+              type="button"
+              onClick={() => navigatePortal('xox')}
+              className={`py-1.5 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                portalView === 'xox'
+                  ? 'border-[#0066FF] text-[#0066FF]'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              XOX
+            </button>
+          </nav>
+
+          {/* Zone 3: Single Primary Action */}
+          <div className="shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playUiClick();
+                setShowHistoryModal(true);
+              }}
+              className="min-h-[38px] px-3 sm:px-4 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-[0_3px_0_#0044AA] active:translate-y-0.5 transition-all cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>{authUser ? 'History' : 'Save Wins'}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Arcade Content Area */}
+      <main className="flex-1 w-full px-4 sm:px-6 py-5 sm:py-8">
+        {portalView === 'home' ? (
+          <PortalHome onSelectGame={(game, roomCode) => navigatePortal(game, roomCode)} />
+        ) : portalView === 'xox' ? (
+          <XoxGame
+            localPlayerId={localPlayerId}
+            initialOnlineCode={xoxInitialCode}
+            authUser={authUser}
+            isMuted={isMuted}
+            onToggleMute={toggleMute}
+            onGoogleSignIn={handleGoogleSignIn}
+            onOpenHistory={() => setShowHistoryModal(true)}
+            onBackToPortal={() => navigatePortal('home')}
+          />
+        ) : gameState === 'TITLE_MENU' ? (
           <TitleScreen
             playMode={playMode}
             onChangePlayMode={setPlayMode}
@@ -1180,240 +1320,232 @@ export default function App() {
             onLeaveOnlineRoom={handleLeaveOnlineRoom}
             authUser={authUser}
             onOpenHistory={() => setShowHistoryModal(true)}
+            onBackToPortal={() => navigatePortal('home')}
           />
         ) : (
-          <div className="w-full min-h-dvh max-w-[1380px] mx-auto px-3 sm:px-6 py-3 sm:py-5 flex flex-col lg:flex-row items-center justify-center gap-5 lg:gap-8">
-            {/* Primary Unobstructed 10x10 Board Playfield */}
-            <div className="w-full flex items-center justify-center lg:flex-1">
-              <div className="w-full max-w-[min(92vw,74dvh)] lg:max-w-[min(88dvh,760px)]">
-                <GameBoard
-                  links={activePreset.links}
-                  players={displayPlayers}
-                  activePlayerId={activePlayer?.config.id}
-                  activeLinkId={activeLinkId}
-                  hoppingPlayerId={hoppingPlayerId}
-                  overrideCoords={overrideCoords}
-                  specialTilesEnabled={effectiveSpecialTiles}
-                  callout={callout}
-                  boardShake={boardShake}
-                />
-              </div>
-            </div>
-
-            {/* Modern Bold Right Control Rail */}
-            <aside className="w-full max-w-[min(92vw,74dvh)] lg:w-[360px] lg:max-w-[360px] shrink-0 flex flex-col gap-3">
-              {/* Top Utility Strip */}
-              <div className="flex items-center justify-between gap-3 px-1">
-                <div className="min-w-0">
-                  <h1
-                    className="text-lg font-extrabold text-white leading-tight truncate"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    Reclan Dice
-                    {isOnlinePlaying && onlineRoom ? ` · ${onlineRoom.code}` : ''}
-                  </h1>
-                  <p className="text-xs text-slate-400 font-mono tabular-nums">
-                    Turn {turnCount} · {activePreset.name}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setShowHistoryModal(true);
-                    }}
-                    aria-label="Match History"
-                    className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
-                  >
-                    <History className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleMute}
-                    aria-label={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
-                    className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
-                  >
-                    {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundEngine.playUiClick();
-                      setGameState('PAUSED');
-                    }}
-                    aria-label="Pause game"
-                    className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 transition-colors cursor-pointer"
-                  >
-                    <Pause className="w-4 h-4" />
-                  </button>
+          /* Active Snakes & Ladders Poki Stage */
+          <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-5">
+            <div className="rounded-3xl bg-white border border-[#D7E3F4] shadow-[0_10px_0_#D7E3F4] p-3 sm:p-5 lg:p-7 flex flex-col lg:flex-row items-center justify-center gap-6 lg:gap-8">
+              {/* Primary 10x10 Board */}
+              <div className="w-full flex items-center justify-center lg:flex-1">
+                <div className="w-full max-w-[min(92vw,72dvh)] lg:max-w-[660px]">
+                  <GameBoard
+                    links={activePreset.links}
+                    players={displayPlayers}
+                    activePlayerId={activePlayer?.config.id}
+                    activeLinkId={activeLinkId}
+                    hoppingPlayerId={hoppingPlayerId}
+                    overrideCoords={overrideCoords}
+                    specialTilesEnabled={effectiveSpecialTiles}
+                    callout={callout}
+                    boardShake={boardShake}
+                  />
                 </div>
               </div>
 
-              {/* Live 1 -> 100 Race Tension Bar */}
-              <div className="rounded-xl bg-[#161B22]/95 px-3.5 py-2.5 ring-1 ring-white/10">
-                <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
-                  <span>Race to 100</span>
-                  <span className="font-mono tabular-nums text-amber-300">
-                    Lead: Sq {Math.max(...displayPlayers.map((p) => p.position))}
-                  </span>
-                </div>
-                <div className="relative h-2 w-full rounded-full bg-[#0D1117] ring-1 ring-white/8">
-                  {displayPlayers.map((p) => (
-                    <span
-                      key={p.config.id}
-                      title={`${p.config.name}: Sq ${p.position}`}
-                      style={{
-                        left: `${p.position}%`,
-                        backgroundColor: p.config.palette.fill,
-                        transition: 'left 200ms cubic-bezier(0.16, 1, 0.3, 1)',
-                      }}
-                      className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full ring-2 ring-[#0B0E14] shadow"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              {/* Bold Dice Console */}
-              <DiceWidget
-                value={diceValue}
-                isRolling={isRolling}
-                canRoll={canHumanRoll}
-                statusText={statusMessage}
-                targetHint={nearVictoryHint}
-                onRoll={executeTurn}
-              />
-
-              {/* Player Roster */}
-              <div className="rounded-2xl bg-[#161B22]/95 p-3 ring-1 ring-white/10 flex flex-col gap-1.5">
-                {displayPlayers.map((p, idx) => {
-                  const isTurn = idx === effectiveActiveIndex && !winner;
-                  const isMe = isOnlinePlaying && localPlayerId === p.config.id;
-                  return (
-                    <div
-                      key={p.config.id}
-                      className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition-colors duration-150 ${
-                        isTurn
-                          ? 'bg-[#21262D] ring-1 ring-amber-400/60'
-                          : 'bg-transparent'
-                      }`}
+              {/* Bright Modern Control Rail */}
+              <aside className="w-full max-w-[min(92vw,72dvh)] lg:w-[350px] lg:max-w-[350px] shrink-0 flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <div className="min-w-0">
+                    <h1
+                      className="text-lg font-extrabold text-slate-900 leading-tight truncate"
+                      style={{ fontFamily: 'var(--font-display)' }}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <TokenIcon
-                          shape={p.config.palette.shape}
-                          fill={p.config.palette.fill}
-                          rim={p.config.palette.rim}
-                          size={26}
-                          className="shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-sm font-bold truncate ${
-                                isTurn ? 'text-white' : 'text-slate-300'
-                              }`}
-                            >
-                              {p.config.name}
-                            </span>
-                            {isMe && (
-                              <span className="text-[11px] font-semibold text-amber-300">
-                                · You
+                      Snakes &amp; Ladders
+                      {isOnlinePlaying && onlineRoom ? ` · ${onlineRoom.code}` : ''}
+                    </h1>
+                    <p className="text-xs text-slate-500 font-mono tabular-nums">
+                      Turn {turnCount} · {activePreset.name}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      aria-label={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+                      className="w-10 h-10 rounded-xl bg-[#F1F6FC] border border-[#D7E3F4] flex items-center justify-center text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+                    >
+                      {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playUiClick();
+                        setGameState('PAUSED');
+                      }}
+                      aria-label="Pause game"
+                      className="w-10 h-10 rounded-xl bg-[#F1F6FC] border border-[#D7E3F4] flex items-center justify-center text-slate-700 hover:text-[#0066FF] transition-colors cursor-pointer"
+                    >
+                      <Pause className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live 1 -> 100 Race Tension Bar */}
+                <div className="rounded-2xl bg-[#F4F8FF] px-3.5 py-2.5 border border-[#DCE6F5]">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 mb-2">
+                    <span className="font-bold">Race to 100</span>
+                    <span className="font-mono tabular-nums font-bold text-[#0066FF]">
+                      Lead: Sq {Math.max(...displayPlayers.map((p) => p.position))}
+                    </span>
+                  </div>
+                  <div className="relative h-2.5 w-full rounded-full bg-white border border-[#D7E3F4]">
+                    {displayPlayers.map((p) => (
+                      <span
+                        key={p.config.id}
+                        title={`${p.config.name}: Sq ${p.position}`}
+                        style={{
+                          left: `${p.position}%`,
+                          backgroundColor: p.config.palette.fill,
+                          transition: 'left 200ms cubic-bezier(0.16, 1, 0.3, 1)',
+                        }}
+                        className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full ring-2 ring-white shadow"
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Dice Widget */}
+                <DiceWidget
+                  value={diceValue}
+                  isRolling={isRolling}
+                  canRoll={canHumanRoll}
+                  statusText={statusMessage}
+                  targetHint={nearVictoryHint}
+                  onRoll={executeTurn}
+                />
+
+                {/* Player Roster */}
+                <div className="rounded-2xl bg-[#F8FAFC] p-2.5 border border-[#DCE6F5] flex flex-col gap-1.5">
+                  {displayPlayers.map((p, idx) => {
+                    const isTurn = idx === effectiveActiveIndex && !winner;
+                    const isMe = isOnlinePlaying && localPlayerId === p.config.id;
+                    return (
+                      <div
+                        key={p.config.id}
+                        className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl transition-colors duration-150 ${
+                          isTurn
+                            ? 'bg-white border border-[#93C5FD] shadow-xs'
+                            : 'bg-transparent border border-transparent'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <TokenIcon
+                            shape={p.config.palette.shape}
+                            fill={p.config.palette.fill}
+                            rim={p.config.palette.rim}
+                            size={26}
+                            className="shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`text-sm font-bold truncate ${
+                                  isTurn ? 'text-slate-900' : 'text-slate-600'
+                                }`}
+                              >
+                                {p.config.name}
+                              </span>
+                              {isMe && (
+                                <span className="text-[11px] font-bold text-[#0066FF]">
+                                  · You
+                                </span>
+                              )}
+                              {p.config.isBot && (
+                                <span className="text-[11px] text-slate-400">· Bot</span>
+                              )}
+                              {p.hasShield && (
+                                <Shield
+                                  className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                                  aria-label="Serpent Shield Active"
+                                />
+                              )}
+                            </div>
+                            {isTurn && (
+                              <span className="block text-[11px] text-[#0066FF] leading-tight font-bold">
+                                {p.config.isBot
+                                  ? 'Bot Turn'
+                                  : isOnlinePlaying && !isMe
+                                    ? 'Rolling...'
+                                    : 'Your Turn'}
                               </span>
                             )}
-                            {p.config.isBot && (
-                              <span className="text-[11px] text-slate-400">· Bot</span>
-                            )}
-                            {p.hasShield && (
-                              <Shield
-                                className="w-3.5 h-3.5 text-amber-400 shrink-0"
-                                aria-label="Serpent Shield Active"
-                              />
-                            )}
                           </div>
-                          {isTurn && (
-                            <span className="block text-[11px] text-amber-300 leading-tight font-medium">
-                              {p.config.isBot
-                                ? 'Bot Turn'
-                                : isOnlinePlaying && !isMe
-                                  ? 'Rolling...'
-                                  : 'Your Turn'}
-                            </span>
-                          )}
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <span className="font-mono text-sm font-extrabold tabular-nums text-slate-900">
+                            Sq {p.position}
+                          </span>
+                          <span className="block font-mono text-[10px] tabular-nums text-slate-400">
+                            {100 - p.position} left
+                          </span>
                         </div>
                       </div>
-
-                      <div className="text-right shrink-0">
-                        <span className="font-mono text-sm font-bold tabular-nums text-white">
-                          Sq {p.position}
-                        </span>
-                        <span className="block font-mono text-[10px] tabular-nums text-slate-400">
-                          {100 - p.position} left
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Quick Table Reactions */}
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['nice', 'lucky', 'whoa', 'oops'] as EmoteType[]).map((em) => (
-                  <button
-                    key={em}
-                    type="button"
-                    onClick={() => handleSendEmote(em)}
-                    className="min-h-[38px] px-2 py-1.5 rounded-xl bg-[#161B22] hover:bg-[#21262D] text-xs font-bold text-slate-200 hover:text-amber-300 ring-1 ring-white/10 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {EMOTE_LABELS[em]}
-                  </button>
-                ))}
-              </div>
-
-              {/* Recent Move Chronicle */}
-              <div className="rounded-xl bg-[#161B22]/90 p-3.5 ring-1 ring-white/8 flex flex-col gap-2">
-                <div className="flex items-center justify-between text-xs text-slate-400">
-                  <span className="font-bold text-slate-200">Recent Moves</span>
-                  <span>Tap snakes or ladders to trace</span>
+                    );
+                  })}
                 </div>
 
-                {moveLog.length === 0 ? (
-                  <p className="text-xs text-slate-400 py-1">
-                    {isOnlinePlaying
-                      ? statusMessage
-                      : 'Land on ladders to climb, shields to guard, or gusts to leap ahead.'}
-                  </p>
-                ) : (
-                  <ul className="flex flex-col gap-1.5 text-xs">
-                    {moveLog.slice(0, 4).map((ev) => (
-                      <li
-                        key={ev.id}
-                        className="flex items-center justify-between gap-2 text-slate-300"
-                      >
-                        <span className="truncate">
-                          <span className="font-bold text-white">{ev.playerName}</span>{' '}
-                          rolled <span className="font-mono font-bold">{ev.roll}</span>
-                          {ev.stayPut
-                            ? ' (stayed)'
-                            : ev.linkType
-                              ? ` (${ev.fromPos}→${ev.landedPos})`
-                              : ''}
-                        </span>
-                        <span className="shrink-0 font-mono tabular-nums text-slate-200 flex items-center gap-0.5">
-                          {ev.linkType === 'ladder' && (
-                            <ArrowUpRight className="w-3.5 h-3.5 text-emerald-400" />
-                          )}
-                          {ev.linkType === 'snake' && (
-                            <ArrowDownRight className="w-3.5 h-3.5 text-rose-400" />
-                          )}
-                          <span>Sq {ev.toPos}</span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </aside>
+                {/* Quick Table Reactions */}
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['nice', 'lucky', 'whoa', 'oops'] as EmoteType[]).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => handleSendEmote(em)}
+                      className="min-h-[38px] px-2 py-1.5 rounded-xl bg-white hover:bg-[#F1F6FC] text-xs font-bold text-slate-700 hover:text-[#0066FF] border border-[#D7E3F4] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {EMOTE_LABELS[em]}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Recent Moves */}
+                <div className="rounded-2xl bg-[#F8FAFC] p-3.5 border border-[#DCE6F5] flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span className="font-bold text-slate-800">Recent Moves</span>
+                    <span>Tap links to trace</span>
+                  </div>
+
+                  {moveLog.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-1">
+                      {isOnlinePlaying
+                        ? statusMessage
+                        : 'Land on ladders to climb, shields to guard, or gusts to leap ahead.'}
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-1.5 text-xs">
+                      {moveLog.slice(0, 4).map((ev) => (
+                        <li
+                          key={ev.id}
+                          className="flex items-center justify-between gap-2 text-slate-600"
+                        >
+                          <span className="truncate">
+                            <span className="font-bold text-slate-900">{ev.playerName}</span>{' '}
+                            rolled <span className="font-mono font-bold">{ev.roll}</span>
+                            {ev.stayPut
+                              ? ' (stayed)'
+                              : ev.linkType
+                                ? ` (${ev.fromPos}→${ev.landedPos})`
+                                : ''}
+                          </span>
+                          <span className="shrink-0 font-mono tabular-nums text-slate-800 font-semibold flex items-center gap-0.5">
+                            {ev.linkType === 'ladder' && (
+                              <ArrowUpRight className="w-3.5 h-3.5 text-emerald-600" />
+                            )}
+                            {ev.linkType === 'snake' && (
+                              <ArrowDownRight className="w-3.5 h-3.5 text-rose-500" />
+                            )}
+                            <span>Sq {ev.toPos}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </aside>
+            </div>
           </div>
         )}
       </main>
@@ -1434,7 +1566,7 @@ export default function App() {
         />
       )}
 
-      {gameState === 'PAUSED' && (
+      {gameState === 'PAUSED' && portalView === 'snakes' && (
         <PauseModal
           isMuted={isMuted}
           isOnline={isOnlinePlaying}
@@ -1448,7 +1580,7 @@ export default function App() {
         />
       )}
 
-      {gameState === 'GAME_OVER' && winner && (
+      {gameState === 'GAME_OVER' && winner && portalView === 'snakes' && (
         <VictoryModal
           winner={winner}
           players={displayPlayers}

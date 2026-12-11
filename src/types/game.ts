@@ -1,3 +1,5 @@
+export type PortalView = 'home' | 'snakes' | 'xox';
+
 export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
 export type PlayMode = 'local' | 'online';
@@ -93,12 +95,6 @@ export interface FateChoicePrompt {
   alreadyShielded: boolean;
 }
 
-export interface LocalRecords {
-  gamesPlayed: number;
-  winsByPlayer: Record<string, number>;
-  bestTurns: number | null;
-}
-
 export interface OnlineRoomDoc {
   code: string;
   hostId: string;
@@ -133,11 +129,35 @@ export interface OnlineRoomPlayerDoc {
   lastEmoteAt: number;
 }
 
+export type XoxVariant = 'classic' | 'bolt';
+export type XoxPlayMode = 'bot' | 'local' | 'online';
+export type XoxBotDifficulty = 'casual' | 'master';
+export type XoxCell = '' | 'X' | 'O';
+
+export interface XoxRoomDoc {
+  code: string;
+  hostId: string;
+  guestId: string;
+  hostName: string;
+  guestName: string;
+  status: 'waiting' | 'playing' | 'finished';
+  variant: XoxVariant;
+  board: string;
+  xQueue: string;
+  oQueue: string;
+  activePlayerId: string;
+  turnCount: number;
+  winnerSymbol: '' | 'X' | 'O' | 'DRAW';
+  winnerName: string;
+}
+
+export type HistoryBoardPreset = 'classic' | 'wild' | 'xox_classic' | 'xox_bolt';
+
 export interface MatchHistoryRecord {
   id: string;
   userId: string;
   mode: 'local' | 'online';
-  boardPreset: BoardPreset;
+  boardPreset: HistoryBoardPreset;
   outcome: 'win' | 'loss';
   winnerName: string;
   finalPosition: number;

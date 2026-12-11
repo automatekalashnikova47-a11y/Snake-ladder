@@ -36,7 +36,6 @@ interface TitleScreenProps {
   onToggleMute: () => void;
   onUpdateSettings: (updater: (prev: GameSettings) => GameSettings) => void;
   onStartLocalGame: () => void;
-  // Guest-capable Online Multiplayer Props
   localPlayerId: string;
   onlineName: string;
   onChangeOnlineName: (name: string) => void;
@@ -50,9 +49,9 @@ interface TitleScreenProps {
   onJoinOnlineRoom: () => void;
   onStartOnlineMatch: () => void;
   onLeaveOnlineRoom: () => void;
-  // Optional Google Auth strictly for Match History
   authUser: FirebaseUser | null;
   onOpenHistory: () => void;
+  onBackToPortal: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -78,6 +77,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onLeaveOnlineRoom,
   authUser,
   onOpenHistory,
+  onBackToPortal,
 }) => {
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [showRules, setShowRules] = useState(false);
@@ -142,92 +142,40 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   const copyInviteLink = async () => {
     if (!onlineRoom) return;
-    const url = `${window.location.origin}${window.location.pathname}?room=${onlineRoom.code}`;
+    const url = `${window.location.origin}${window.location.pathname}?game=snakes&room=${onlineRoom.code}`;
     try {
       await navigator.clipboard.writeText(url);
-      setCopiedInvite(true);
-      soundEngine.playUiClick();
-      window.setTimeout(() => setCopiedInvite(false), 2000);
     } catch {
-      setCopiedInvite(true);
-      window.setTimeout(() => setCopiedInvite(false), 2000);
+      // ignore clipboard errors
     }
+    setCopiedInvite(true);
+    soundEngine.playUiClick();
+    window.setTimeout(() => setCopiedInvite(false), 2000);
   };
 
   const isHost = Boolean(onlineRoom && onlineRoom.hostId === localPlayerId);
 
   return (
-    <div className="relative w-full min-h-dvh flex items-center justify-center p-4 sm:p-6 lg:p-10">
-      <div className="w-full max-w-[1260px] grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-        {/* Left Bold Brand & Action Column */}
-        <div className="lg:col-span-5 flex flex-col gap-6">
-          {/* Header Lockup */}
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <svg
-                width="56"
-                height="56"
-                viewBox="0 0 64 64"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                className="shrink-0 drop-shadow-[0_10px_20px_rgba(245,158,11,0.22)]"
-                aria-hidden="true"
+    <div className="w-full max-w-[1160px] mx-auto flex flex-col gap-5">
+      {/* Poki-Style Game Stage Card */}
+      <div className="rounded-3xl bg-white border border-[#D7E3F4] shadow-[0_10px_0_#D7E3F4] p-4 sm:p-6 lg:p-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          {/* Left Setup & Play Panel */}
+          <div className="lg:col-span-5 flex flex-col gap-5">
+            <div>
+              <h1
+                className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 leading-tight"
+                style={{ fontFamily: 'var(--font-display)' }}
               >
-                <rect width="64" height="64" rx="16" fill="#161B22" stroke="#F59E0B" strokeWidth="2" />
-                <rect x="14" y="14" width="36" height="36" rx="9" fill="#F59E0B" />
-                <circle cx="24" cy="24" r="3.4" fill="#0B0E14" />
-                <circle cx="40" cy="24" r="3.4" fill="#0B0E14" />
-                <circle cx="32" cy="32" r="3.4" fill="#0B0E14" />
-                <circle cx="24" cy="40" r="3.4" fill="#0B0E14" />
-                <circle cx="40" cy="40" r="3.4" fill="#0B0E14" />
-              </svg>
-              <div>
-                <h1
-                  className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white leading-none text-balance"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                >
-                  Reclan Dice
-                </h1>
-                <p className="text-sm text-slate-400 mt-1.5">
-                  Roll bold. Climb fast. Dodge the serpents.
-                </p>
-              </div>
+                Snakes &amp; Ladders
+              </h1>
+              <p className="text-sm text-slate-500 mt-1">
+                Roll bold. Climb golden ladders. Race to Square 100.
+              </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playUiClick();
-                  onOpenHistory();
-                }}
-                title="Match History"
-                aria-label="Open Match History"
-                className="h-10 px-3 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-amber-300 hover:ring-amber-400/40 transition-colors cursor-pointer"
-              >
-                <History className="w-4 h-4" />
-                <span className="hidden sm:inline">
-                  {authUser ? 'History' : 'Save Wins'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.unlock();
-                  onToggleMute();
-                }}
-                aria-label={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
-                className="w-10 h-10 rounded-xl bg-[#161B22] ring-1 ring-white/12 flex items-center justify-center text-slate-200 hover:text-amber-300 hover:ring-amber-400/40 transition-colors cursor-pointer"
-              >
-                {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
-            </div>
-          </div>
-
-          {/* Primary Play Card */}
-          <div className="flex flex-col gap-5 rounded-2xl bg-[#161B22]/95 p-5 sm:p-6 ring-1 ring-white/12 shadow-[0_24px_60px_-15px_rgba(0,0,0,0.75)]">
             {/* Clean 2-Mode Segmented Control */}
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#0D1117] ring-1 ring-white/8">
+            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F1F6FC] border border-[#DCE6F5]">
               <button
                 type="button"
                 onClick={() => {
@@ -236,8 +184,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 }}
                 className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   playMode === 'local'
-                    ? 'bg-amber-400 text-[#0B0E14]'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#0066FF] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Users className="w-4 h-4" />
@@ -251,8 +199,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 }}
                 className={`min-h-[42px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   playMode === 'online'
-                    ? 'bg-amber-400 text-[#0B0E14]'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-[#0066FF] text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 <Globe className="w-4 h-4" />
@@ -262,23 +210,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
             {playMode === 'online' ? (
               onlineRoom ? (
-                /* WAITING ROOM LOBBY (NO LOGIN NEEDED) */
-                <div className="flex flex-col gap-4">
-                  <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0D1117] p-4 ring-1 ring-amber-400/35">
+                <div className="flex flex-col gap-4 rounded-2xl bg-[#F4F8FF] border border-[#D7E3F4] p-4">
+                  <div className="flex items-center justify-between gap-3 rounded-xl bg-white p-3.5 border border-[#D7E3F4]">
                     <div>
-                      <span className="block text-xs text-slate-400">Room Code</span>
-                      <span className="font-mono text-2xl font-bold tracking-widest text-amber-300 tabular-nums">
+                      <span className="block text-xs text-slate-500 font-medium">Room Code</span>
+                      <span className="font-mono text-2xl font-extrabold tracking-widest text-[#0066FF] tabular-nums">
                         {onlineRoom.code}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={copyInviteLink}
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#21262D] hover:bg-[#2B3139] text-xs font-bold text-white flex items-center gap-1.5 ring-1 ring-white/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] text-xs font-bold text-slate-700 flex items-center gap-1.5 border border-[#D7E3F4] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {copiedInvite ? (
                         <>
-                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <Check className="w-3.5 h-3.5 text-emerald-600" />
                           <span>Copied!</span>
                         </>
                       ) : (
@@ -291,9 +238,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
 
                   <div className="flex flex-col gap-2">
-                    <div className="flex items-center justify-between text-xs text-slate-400">
-                      <span className="font-semibold text-slate-200">Players in Room</span>
-                      <span className="font-mono tabular-nums">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span className="font-bold text-slate-700">Players in Room</span>
+                      <span className="font-mono tabular-nums font-bold">
                         {onlinePlayers.length}/{onlineRoom.maxPlayers}
                       </span>
                     </div>
@@ -305,7 +252,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         return (
                           <div
                             key={op.playerId}
-                            className="flex items-center justify-between rounded-xl bg-[#0D1117] px-3 py-2.5 ring-1 ring-white/8"
+                            className="flex items-center justify-between rounded-xl bg-white px-3 py-2.5 border border-[#DCE6F5]"
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
                               <TokenIcon
@@ -315,11 +262,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                                 size={24}
                                 className="shrink-0"
                               />
-                              <span className="text-sm font-semibold text-white truncate">
+                              <span className="text-sm font-bold text-slate-900 truncate">
                                 {op.displayName}
                               </span>
                             </div>
-                            <span className="text-xs font-mono text-slate-400 shrink-0">
+                            <span className="text-xs font-mono text-slate-500 shrink-0">
                               {op.playerId === onlineRoom.hostId
                                 ? 'Host'
                                 : `Seat ${op.seatIndex + 1}`}
@@ -331,7 +278,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
 
                   {onlineError && (
-                    <p className="text-xs text-rose-300 bg-rose-950/60 px-3 py-2 rounded-lg ring-1 ring-rose-400/30">
+                    <p className="text-xs text-rose-700 bg-rose-50 px-3 py-2 rounded-lg border border-rose-200 font-medium">
                       {onlineError}
                     </p>
                   )}
@@ -340,7 +287,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     <button
                       type="button"
                       onClick={onLeaveOnlineRoom}
-                      className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#21262D] hover:bg-[#2B3139] text-slate-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                      className="min-h-[46px] px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Leave
                     </button>
@@ -352,7 +299,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onStartOnlineMatch();
                         }}
                         disabled={onlineBusy || onlinePlayers.length < 2}
-                        className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-[#21262D] disabled:text-slate-500 text-[#0B0E14] font-bold text-sm transition-colors cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                        className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-slate-200 disabled:text-slate-400 text-white font-extrabold text-sm shadow-[0_4px_0_#047857] disabled:shadow-none active:translate-y-0.5 transition-all cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
                       >
                         {onlinePlayers.length < 2
                           ? 'Waiting for Friend...'
@@ -361,19 +308,18 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                             : 'Start Match'}
                       </button>
                     ) : (
-                      <div className="flex-1 text-center text-xs text-amber-300 font-semibold py-2.5">
+                      <div className="flex-1 text-center text-xs text-[#0066FF] font-bold py-2.5">
                         Waiting for host to start...
                       </div>
                     )}
                   </div>
                 </div>
               ) : (
-                /* INSTANT GUEST MULTIPLAYER CREATE OR JOIN */
-                <div className="flex flex-col gap-4">
+                <div className="flex flex-col gap-4 rounded-2xl bg-[#F4F8FF] border border-[#D7E3F4] p-4">
                   <div className="flex flex-col gap-1.5">
                     <label
                       htmlFor="online-name-input"
-                      className="text-xs font-semibold text-slate-300"
+                      className="text-xs font-bold text-slate-700"
                     >
                       Your Nickname
                     </label>
@@ -384,15 +330,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       value={onlineName}
                       onChange={(e) => onChangeOnlineName(e.target.value)}
                       placeholder="Guest Player"
-                      className="w-full min-h-[44px] rounded-xl bg-[#0D1117] px-3.5 py-2 text-sm font-medium text-white ring-1 ring-white/12 focus:outline-none focus:ring-amber-400"
+                      className="w-full min-h-[44px] rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 border border-[#C7DAEE] focus:outline-none focus:border-[#0066FF]"
                     />
                   </div>
 
-                  {/* Join by 6-char code */}
                   <div className="flex flex-col gap-1.5">
                     <label
                       htmlFor="join-code-input"
-                      className="text-xs font-semibold text-slate-300"
+                      className="text-xs font-bold text-slate-700"
                     >
                       Join with Room Code
                     </label>
@@ -408,7 +353,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           )
                         }
                         placeholder="ABC123"
-                        className="flex-1 min-h-[44px] rounded-xl bg-[#0D1117] px-3.5 py-2 font-mono text-sm font-bold tracking-widest uppercase text-white ring-1 ring-white/12 focus:outline-none focus:ring-amber-400"
+                        className="flex-1 min-h-[44px] rounded-xl bg-white px-3.5 py-2 font-mono text-sm font-bold tracking-widest uppercase text-slate-900 border border-[#C7DAEE] focus:outline-none focus:border-[#0066FF]"
                       />
                       <button
                         type="button"
@@ -417,19 +362,19 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onJoinOnlineRoom();
                         }}
                         disabled={onlineBusy || joinCodeInput.trim().length !== 6}
-                        className="min-h-[44px] px-5 py-2 rounded-xl bg-[#21262D] hover:bg-[#2B3139] disabled:opacity-45 text-white font-bold text-xs ring-1 ring-white/15 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        className="min-h-[44px] px-5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Join
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+                  <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
                     <span>No login needed to play online</span>
                     <button
                       type="button"
                       onClick={() => setShowRules((v) => !v)}
-                      className="flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+                      className="flex items-center gap-1 text-[#0066FF] hover:text-[#0052CC] font-bold cursor-pointer"
                     >
                       <SlidersHorizontal className="w-3.5 h-3.5" />
                       <span>Rules</span>
@@ -442,9 +387,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
 
                   {showRules && (
-                    <div className="flex flex-col gap-3 rounded-xl bg-[#0D1117] p-3.5 ring-1 ring-white/8">
+                    <div className="flex flex-col gap-3 rounded-xl bg-white p-3.5 border border-[#DCE6F5]">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-300">Max Players</span>
+                        <span className="text-xs font-bold text-slate-700">Max Players</span>
                         <div className="flex items-center gap-1">
                           {[2, 3, 4].map((count) => (
                             <button
@@ -453,8 +398,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                               onClick={() => setPlayerCount(count)}
                               className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                                 settings.playerCount === count
-                                  ? 'bg-amber-400 text-[#0B0E14]'
-                                  : 'bg-[#161B22] text-slate-400 hover:text-white'
+                                  ? 'bg-[#0066FF] text-white'
+                                  : 'bg-[#F1F6FC] text-slate-600 hover:text-slate-900'
                               }`}
                             >
                               {count}P
@@ -470,10 +415,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                             onClick={() =>
                               onUpdateSettings((prev) => ({ ...prev, boardPreset: presetKey }))
                             }
-                            className={`py-2 px-2.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                               settings.boardPreset === presetKey
-                                ? 'bg-[#21262D] text-amber-300 ring-1 ring-amber-400/40'
-                                : 'bg-[#161B22] text-slate-400 hover:text-white'
+                                ? 'bg-blue-50 text-[#0066FF] border border-blue-300'
+                                : 'bg-[#F1F6FC] text-slate-600 hover:text-slate-900'
                             }`}
                           >
                             {BOARD_PRESETS[presetKey].name}
@@ -484,7 +429,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   )}
 
                   {onlineError && (
-                    <p className="text-xs text-rose-300 bg-rose-950/60 px-3 py-2 rounded-lg ring-1 ring-rose-400/30">
+                    <p className="text-xs text-rose-700 bg-rose-50 px-3 py-2 rounded-lg border border-rose-200 font-medium">
                       {onlineError}
                     </p>
                   )}
@@ -496,27 +441,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       onCreateOnlineRoom();
                     }}
                     disabled={onlineBusy}
-                    className="w-full min-h-[50px] py-3 px-6 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#0B0E14] font-extrabold text-base tracking-tight shadow-[0_12px_30px_-6px_rgba(245,158,11,0.45)] transition-all duration-150 cursor-pointer disabled:opacity-60"
+                    className="w-full min-h-[50px] py-3 px-6 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-extrabold text-base tracking-tight shadow-[0_4px_0_#0044AA] active:translate-y-0.5 active:shadow-[0_2px_0_#0044AA] transition-all duration-150 cursor-pointer disabled:opacity-60"
                   >
                     {onlineBusy ? 'Creating Room...' : 'Create Online Room'}
                   </button>
                 </div>
               )
             ) : (
-              /* LOCAL & BOTS MODE — SIMPLE & BOLD */
               <div className="flex flex-col gap-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-300">Players</span>
-                  <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0D1117] ring-1 ring-white/8">
+                  <span className="text-xs font-bold text-slate-700">Players</span>
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F1F6FC] border border-[#DCE6F5]">
                     {[2, 3, 4].map((count) => (
                       <button
                         key={count}
                         type="button"
                         onClick={() => setPlayerCount(count)}
-                        className={`px-3 py-1 text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`px-3 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           settings.playerCount === count
-                            ? 'bg-amber-400 text-[#0B0E14]'
-                            : 'text-slate-400 hover:text-white'
+                            ? 'bg-[#0066FF] text-white'
+                            : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         {count}P
@@ -529,7 +473,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   {activePlayers.map((player, idx) => (
                     <div
                       key={player.id}
-                      className="flex items-center gap-2 rounded-xl bg-[#0D1117] px-3 py-2.5 ring-1 ring-white/10"
+                      className="flex items-center gap-2 rounded-xl bg-[#F8FAFC] px-3 py-2.5 border border-[#DCE6F5]"
                     >
                       <TokenIcon
                         shape={player.palette.shape}
@@ -544,15 +488,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         maxLength={14}
                         aria-label={`Player ${idx + 1} name`}
                         onChange={(e) => updatePlayerName(idx, e.target.value)}
-                        className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-white focus:outline-none focus:text-amber-300"
+                        className="min-w-0 flex-1 bg-transparent text-xs font-bold text-slate-900 focus:outline-none focus:text-[#0066FF]"
                       />
                       <button
                         type="button"
                         onClick={() => togglePlayerBot(idx)}
-                        className={`shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                        className={`shrink-0 flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
                           player.isBot
-                            ? 'bg-[#21262D] text-amber-300 hover:bg-[#2B3139]'
-                            : 'bg-emerald-950/70 text-emerald-300 hover:bg-emerald-900/70'
+                            ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
+                            : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
                         }`}
                       >
                         {player.isBot ? <Bot className="w-3 h-3" /> : <User className="w-3 h-3" />}
@@ -562,8 +506,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   ))}
                 </div>
 
-                {/* Compact Collapsible Rules Row */}
-                <div className="flex items-center justify-between text-xs text-slate-400">
+                <div className="flex items-center justify-between text-xs text-slate-500">
                   <span>
                     {activePreset.name} ·{' '}
                     {settings.finishRule === 'exact'
@@ -576,7 +519,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowRules((v) => !v)}
-                    className="flex items-center gap-1 text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+                    className="flex items-center gap-1 text-[#0066FF] hover:text-[#0052CC] font-bold cursor-pointer"
                   >
                     <SlidersHorizontal className="w-3.5 h-3.5" />
                     <span>Customize</span>
@@ -589,7 +532,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 </div>
 
                 {showRules && (
-                  <div className="flex flex-col gap-3 rounded-xl bg-[#0D1117] p-3.5 ring-1 ring-white/8">
+                  <div className="flex flex-col gap-3 rounded-2xl bg-[#F4F8FF] p-3.5 border border-[#D7E3F4]">
                     <div className="grid grid-cols-2 gap-1.5">
                       {(['classic', 'wild'] as BoardPreset[]).map((presetKey) => (
                         <button
@@ -598,10 +541,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onClick={() =>
                             onUpdateSettings((prev) => ({ ...prev, boardPreset: presetKey }))
                           }
-                          className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`py-2 px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                             settings.boardPreset === presetKey
-                              ? 'bg-[#21262D] text-amber-300 ring-1 ring-amber-400/40'
-                              : 'bg-[#161B22] text-slate-400 hover:text-white'
+                              ? 'bg-white text-[#0066FF] border border-blue-300 shadow-xs'
+                              : 'bg-white/60 text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {BOARD_PRESETS[presetKey].name}
@@ -623,10 +566,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onClick={() =>
                             onUpdateSettings((prev) => ({ ...prev, finishRule: rule.id }))
                           }
-                          className={`py-1.5 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          className={`py-1.5 px-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                             settings.finishRule === rule.id
-                              ? 'bg-[#21262D] text-amber-300 ring-1 ring-amber-400/40'
-                              : 'bg-[#161B22] text-slate-400 hover:text-white'
+                              ? 'bg-white text-[#0066FF] border border-blue-300 shadow-xs'
+                              : 'bg-white/60 text-slate-600 hover:text-slate-900'
                           }`}
                         >
                           {rule.label}
@@ -635,7 +578,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     </div>
 
                     <label className="flex items-center justify-between cursor-pointer select-none">
-                      <span className="text-xs text-slate-300">
+                      <span className="text-xs font-medium text-slate-700">
                         Adventure tiles (Wind, Shield &amp; Fate)
                       </span>
                       <button
@@ -649,11 +592,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           }))
                         }
                         className={`relative w-10 h-5.5 rounded-full transition-colors cursor-pointer ${
-                          settings.specialTiles ? 'bg-amber-400' : 'bg-slate-700'
+                          settings.specialTiles ? 'bg-[#0066FF]' : 'bg-slate-300'
                         }`}
                       >
                         <span
-                          className={`block w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
+                          className={`block w-4 h-4 rounded-full bg-white shadow transition-transform duration-150 ${
                             settings.specialTiles ? 'translate-x-5' : 'translate-x-1'
                           }`}
                         />
@@ -661,7 +604,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     </label>
 
                     <label className="flex items-center justify-between cursor-pointer select-none">
-                      <span className="text-xs text-slate-300">Bonus roll on 6</span>
+                      <span className="text-xs font-medium text-slate-700">Bonus roll on 6</span>
                       <button
                         type="button"
                         role="switch"
@@ -670,11 +613,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onUpdateSettings((prev) => ({ ...prev, bonusOnSix: !prev.bonusOnSix }))
                         }
                         className={`relative w-10 h-5.5 rounded-full transition-colors cursor-pointer ${
-                          settings.bonusOnSix ? 'bg-amber-400' : 'bg-slate-700'
+                          settings.bonusOnSix ? 'bg-[#0066FF]' : 'bg-slate-300'
                         }`}
                       >
                         <span
-                          className={`block w-4 h-4 rounded-full bg-white transition-transform duration-150 ${
+                          className={`block w-4 h-4 rounded-full bg-white shadow transition-transform duration-150 ${
                             settings.bonusOnSix ? 'translate-x-5' : 'translate-x-1'
                           }`}
                         />
@@ -689,7 +632,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     soundEngine.unlock();
                     onStartLocalGame();
                   }}
-                  className="w-full min-h-[52px] py-3 px-6 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-[0.99] text-[#0B0E14] font-extrabold text-base tracking-tight shadow-[0_12px_30px_-6px_rgba(245,158,11,0.45)] transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                  className="w-full min-h-[52px] py-3 px-6 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-extrabold text-base tracking-tight shadow-[0_4px_0_#0044AA] active:translate-y-0.5 active:shadow-[0_2px_0_#0044AA] transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0066FF]"
                 >
                   Play Now
                 </button>
@@ -697,21 +640,62 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             )}
           </div>
 
-          <p className="text-xs text-slate-500 px-1">
-            Space Roll · Esc Pause · M Sound · Sign in optional (only to save win/loss history)
-          </p>
-        </div>
-
-        {/* Right Live Board Showcase */}
-        <div className="lg:col-span-7 flex items-center justify-center">
-          <div className="w-full max-w-[560px] lg:max-w-[620px]">
-            <GameBoard
-              links={activePreset.links}
-              players={previewPlayers}
-              specialTilesEnabled={onlineRoom ? onlineRoom.specialTiles : settings.specialTiles}
-              interactive
-            />
+          {/* Right Live Board Showcase */}
+          <div className="lg:col-span-7 flex items-center justify-center">
+            <div className="w-full max-w-[520px] lg:max-w-[560px]">
+              <GameBoard
+                links={activePreset.links}
+                players={previewPlayers}
+                specialTilesEnabled={onlineRoom ? onlineRoom.specialTiles : settings.specialTiles}
+                interactive
+              />
+            </div>
           </div>
+        </div>
+      </div>
+
+      {/* Poki-Style Bottom Game Utility Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-white border border-[#D7E3F4] px-4 py-3 shadow-sm">
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span className="font-bold text-slate-900">Snakes &amp; Ladders</span>
+          <span aria-hidden="true">·</span>
+          <span>{activePreset.name}</span>
+          <span aria-hidden="true">·</span>
+          <span>Space Roll · M Sound</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              onToggleMute();
+            }}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            <span>{isMuted ? 'Muted' : 'Sound'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              onOpenHistory();
+            }}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F1F6FC] hover:bg-[#E4EEF9] text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <History className="w-4 h-4" />
+            <span>{authUser ? 'History' : 'Save Wins'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playUiClick();
+              onBackToPortal();
+            }}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-bold cursor-pointer"
+          >
+            All Games
+          </button>
         </div>
       </div>
     </div>

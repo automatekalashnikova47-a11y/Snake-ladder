@@ -2,7 +2,7 @@
   "entities": {
     "Room": {
       "title": "Online Multiplayer Room",
-      "description": "Shared room state for an online Reclan Dice match (supports guest and signed-in players).",
+      "description": "Shared room state for an online Reclan Dice Snakes & Ladders match (supports guest and signed-in players).",
       "type": "object",
       "properties": {
         "code": {
@@ -101,7 +101,7 @@
     },
     "RoomPlayer": {
       "title": "Online Room Player",
-      "description": "Per-player state, square position, shield status, and reaction inside an online room.",
+      "description": "Per-player state, square position, shield status, and reaction inside an online Snakes & Ladders room.",
       "type": "object",
       "properties": {
         "playerId": {
@@ -173,9 +173,108 @@
         "updatedAt"
       ]
     },
+    "XoxRoom": {
+      "title": "Online XOX Multiplayer Room",
+      "description": "Shared 3x3 board state for an online login-free XOX match (Classic or Infinite Bolt).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]{6}$"
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "guestId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "guestName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"]
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["classic", "bolt"]
+        },
+        "board": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 9,
+          "pattern": "^[XO.]{9}$"
+        },
+        "xQueue": {
+          "type": "string",
+          "maxLength": 3,
+          "pattern": "^[0-8]{0,3}$"
+        },
+        "oQueue": {
+          "type": "string",
+          "maxLength": 3,
+          "pattern": "^[0-8]{0,3}$"
+        },
+        "activePlayerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "turnCount": {
+          "type": "integer"
+        },
+        "winnerSymbol": {
+          "type": "string",
+          "enum": ["", "X", "O", "DRAW"]
+        },
+        "winnerName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "hostId",
+        "guestId",
+        "hostName",
+        "guestName",
+        "status",
+        "variant",
+        "board",
+        "xQueue",
+        "oQueue",
+        "activePlayerId",
+        "turnCount",
+        "winnerSymbol",
+        "winnerName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "MatchHistoryEntry": {
       "title": "User Match History Entry",
-      "description": "Saved win or loss record for an authenticated Google user.",
+      "description": "Saved win or loss record for an authenticated Google user across Snakes & Ladders and XOX.",
       "type": "object",
       "properties": {
         "userId": {
@@ -190,7 +289,7 @@
         },
         "boardPreset": {
           "type": "string",
-          "enum": ["classic", "wild"]
+          "enum": ["classic", "wild", "xox_classic", "xox_bolt"]
         },
         "outcome": {
           "type": "string",
@@ -244,11 +343,15 @@
   "firestore": {
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/Room" },
-      "description": "Online multiplayer game rooms keyed by 6-character uppercase room code."
+      "description": "Online multiplayer Snakes & Ladders rooms keyed by 6-character uppercase room code."
     },
     "/rooms/{roomId}/players/{playerId}": {
       "schema": { "$ref": "#/entities/RoomPlayer" },
-      "description": "Connected players inside an online multiplayer room, keyed by guest or auth player ID."
+      "description": "Connected players inside an online Snakes & Ladders room."
+    },
+    "/xoxRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/XoxRoom" },
+      "description": "Online multiplayer XOX rooms keyed by 6-character uppercase room code."
     },
     "/users/{userId}/history/{matchId}": {
       "schema": { "$ref": "#/entities/MatchHistoryEntry" },

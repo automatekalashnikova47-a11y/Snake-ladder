@@ -24,14 +24,14 @@ interface GameBoardProps {
 }
 
 const SNAKE_PALETTES = [
-  { body: '#15803D', belly: '#86EFAC', scale: '#14532D', eye: '#FEF08A' },
-  { body: '#B45309', belly: '#FDE68A', scale: '#78350F', eye: '#FEF3C7' },
-  { body: '#4338CA', belly: '#A5B4FC', scale: '#312E81', eye: '#E0E7FF' },
+  { body: '#10B981', belly: '#A7F3D0', scale: '#047857', eye: '#FEF08A' },
+  { body: '#F43F5E', belly: '#FECDD3', scale: '#BE123C', eye: '#FEF3C7' },
+  { body: '#8B5CF6', belly: '#DDD6FE', scale: '#5B21B6', eye: '#E0E7FF' },
 ];
 
 const LADDER_PALETTES = [
-  { rail: '#78350F', trim: '#D97706', rung: '#B45309' },
-  { rail: '#5C3A21', trim: '#EAB308', rung: '#92400E' },
+  { rail: '#B45309', trim: '#FBBF24', rung: '#D97706' },
+  { rail: '#0369A1', trim: '#38BDF8', rung: '#0284C7' },
 ];
 
 export const GameBoard: React.FC<GameBoardProps> = ({
@@ -98,21 +98,21 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
   return (
     <div
-      className={`relative w-full aspect-square select-none rounded-2xl bg-[#161B22] p-2 sm:p-3 shadow-[0_28px_70px_-15px_rgba(0,0,0,0.85)] ring-1 ring-white/15 ${
+      className={`relative w-full aspect-square select-none rounded-3xl bg-[#DCE8F8] border-2 border-[#BDD3EE] p-2 sm:p-3 shadow-[0_8px_0_#BDD3EE] ${
         boardShake ? 'animate-board-shake' : ''
       }`}
     >
       {/* Inspected Snake / Ladder Route Readout */}
       {inspectedLink && (
-        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-lg bg-[#0D1117]/95 ring-1 ring-amber-400/50 text-xs font-mono tabular-nums text-white shadow-lg pointer-events-none whitespace-nowrap">
+        <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-40 px-3 py-1 rounded-xl bg-slate-900/95 text-xs font-mono tabular-nums text-white shadow-lg pointer-events-none whitespace-nowrap">
           {inspectedLink.type === 'ladder' ? 'Ladder' : 'Serpent'} {inspectedLink.from} →{' '}
           {inspectedLink.to} ({inspectedLink.to > inspectedLink.from ? '+' : ''}
           {inspectedLink.to - inspectedLink.from})
         </div>
       )}
 
-      {/* Inner golden hairline frame */}
-      <div className="relative w-full h-full rounded-xl overflow-hidden ring-2 ring-amber-500/45 bg-[#EFE4D4]">
+      {/* Inner Crisp Arcade Grid Frame */}
+      <div className="relative w-full h-full rounded-2xl overflow-hidden ring-2 ring-[#0066FF]/35 bg-white">
         {/* 10x10 Tile Grid */}
         <div className="grid grid-cols-10 grid-rows-10 w-full h-full">
           {renderTiles.map((tile) => {
@@ -125,12 +125,12 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             const isStart = tile === 1;
             const isFinish = tile === 100;
 
-            let bgClass = isDarkSquare ? 'bg-[#E2D1BA]' : 'bg-[#F6EDE0]';
-            if (isStart) bgClass = 'bg-[#E7EED8]';
-            if (isFinish) bgClass = 'bg-[#FCE8A6]';
-            if (specialType === 'gust') bgClass = 'bg-[#DDF0EC]';
-            if (specialType === 'shield') bgClass = 'bg-[#F7E8CC]';
-            if (specialType === 'fate') bgClass = 'bg-[#EAE2F3]';
+            let bgClass = isDarkSquare ? 'bg-[#E7F0FD]' : 'bg-[#FFFFFF]';
+            if (isStart) bgClass = 'bg-emerald-100';
+            if (isFinish) bgClass = 'bg-amber-200';
+            if (specialType === 'gust') bgClass = 'bg-teal-100';
+            if (specialType === 'shield') bgClass = 'bg-amber-100';
+            if (specialType === 'fate') bgClass = 'bg-violet-100';
 
             const isRowEnd = tile % 10 === 0 && tile < 100;
 
@@ -144,7 +144,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     ? () => setInspectedTile((prev) => (prev === tile ? null : tile))
                     : undefined
                 }
-                className={`relative border-[0.5px] border-[#8B7355]/25 ${bgClass} transition-colors duration-150 ${
+                className={`relative border-[0.5px] border-sky-200/80 ${bgClass} transition-colors duration-150 ${
                   linkFromHere && interactive ? 'cursor-pointer' : ''
                 }`}
               >
@@ -155,8 +155,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       : isStart
                         ? 'text-emerald-900'
                         : isDarkSquare
-                          ? 'text-[#5C4530]/80'
-                          : 'text-[#6E5640]/75'
+                          ? 'text-slate-700'
+                          : 'text-slate-600'
                   }`}
                 >
                   {tile}
@@ -165,32 +165,32 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                 {/* Special Interactive Tile Icons */}
                 {specialType === 'gust' && (
                   <Wind
-                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-700/75 pointer-events-none"
+                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-teal-600 pointer-events-none"
                     aria-hidden="true"
                   />
                 )}
                 {specialType === 'shield' && (
                   <Shield
-                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-700/80 pointer-events-none"
+                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-600 pointer-events-none"
                     aria-hidden="true"
                   />
                 )}
                 {specialType === 'fate' && (
                   <Sparkles
-                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-violet-700/75 pointer-events-none"
+                    className="absolute bottom-1 right-1 w-3.5 h-3.5 sm:w-4 sm:h-4 text-violet-600 pointer-events-none"
                     aria-hidden="true"
                   />
                 )}
 
                 {isStart && (
-                  <span className="absolute bottom-0.5 right-1 font-sans text-[7px] sm:text-[9px] font-bold tracking-wider text-emerald-800/80 uppercase">
+                  <span className="absolute bottom-0.5 right-1 font-sans text-[7px] sm:text-[9px] font-extrabold tracking-wider text-emerald-800 uppercase">
                     Start
                   </span>
                 )}
                 {isFinish && (
                   <svg
                     viewBox="0 0 24 24"
-                    className="absolute inset-0 m-auto w-5 h-5 sm:w-7 sm:h-7 text-amber-700/85 pointer-events-none"
+                    className="absolute inset-0 m-auto w-5 h-5 sm:w-7 sm:h-7 text-amber-700 pointer-events-none"
                     fill="currentColor"
                     aria-hidden="true"
                   >
@@ -200,7 +200,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
                 {isRowEnd && !specialType && (
                   <span
-                    className="absolute bottom-0.5 right-0.5 sm:bottom-1 sm:right-1 text-[8px] sm:text-[10px] leading-none text-[#7A6048]/45 font-bold pointer-events-none"
+                    className="absolute bottom-0.5 right-0.5 sm:bottom-1 sm:right-1 text-[8px] sm:text-[10px] leading-none text-sky-500/60 font-bold pointer-events-none"
                     aria-hidden="true"
                   >
                     ↑
@@ -211,8 +211,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   <div
                     className={`absolute inset-0 ring-2 ring-inset pointer-events-none ${
                       inspectedLink?.type === 'ladder'
-                        ? 'ring-emerald-600 bg-emerald-400/15'
-                        : 'ring-rose-600 bg-rose-400/15'
+                        ? 'ring-emerald-600 bg-emerald-400/20'
+                        : 'ring-rose-600 bg-rose-400/20'
                     }`}
                   />
                 )}
@@ -229,10 +229,10 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         >
           <defs>
             <filter id="board-shadow" x="-15%" y="-15%" width="130%" height="130%">
-              <feDropShadow dx="2" dy="5" stdDeviation="4" floodColor="#1E140D" floodOpacity="0.32" />
+              <feDropShadow dx="1" dy="4" stdDeviation="3" floodColor="#0F172A" floodOpacity="0.22" />
             </filter>
             <filter id="link-glow" x="-25%" y="-25%" width="150%" height="150%">
-              <feDropShadow dx="0" dy="0" stdDeviation="7" floodColor="#F59E0B" floodOpacity="0.85" />
+              <feDropShadow dx="0" dy="0" stdDeviation="7" floodColor="#0066FF" floodOpacity="0.85" />
             </filter>
           </defs>
 
@@ -296,7 +296,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                       y1={r.y1}
                       x2={r.x2}
                       y2={r.y2}
-                      stroke="#FDE68A"
+                      stroke="#FFFFFF"
                       strokeOpacity="0.45"
                       strokeWidth="2"
                       strokeLinecap="round"
@@ -318,7 +318,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   x2={ex - px}
                   y2={ey - py}
                   stroke={palette.trim}
-                  strokeWidth="2.5"
+                  strokeWidth="2.8"
                   strokeLinecap="round"
                 />
                 <line
@@ -336,7 +336,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   x2={ex + px}
                   y2={ey + py}
                   stroke={palette.trim}
-                  strokeWidth="2.5"
+                  strokeWidth="2.8"
                   strokeLinecap="round"
                 />
               </g>
@@ -381,7 +381,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   strokeWidth="5"
                   strokeDasharray="6 14"
                   strokeLinecap="round"
-                  opacity="0.72"
+                  opacity="0.78"
                 />
                 <line
                   x1={tailNear.x}
@@ -411,8 +411,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   />
                   <circle cx="4" cy="-4.5" r="2.6" fill={palette.eye} />
                   <circle cx="4" cy="4.5" r="2.6" fill={palette.eye} />
-                  <circle cx="4.8" cy="-4.5" r="1.2" fill="#111827" />
-                  <circle cx="4.8" cy="4.5" r="1.2" fill="#111827" />
+                  <circle cx="4.8" cy="-4.5" r="1.2" fill="#0F172A" />
+                  <circle cx="4.8" cy="4.5" r="1.2" fill="#0F172A" />
                 </g>
               </g>
             );
@@ -455,7 +455,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               >
                 {isActive && (
                   <span
-                    className="absolute inset-[-14%] rounded-full border-2 border-amber-300/90 shadow-[0_0_12px_rgba(251,191,36,0.75)]"
+                    className="absolute inset-[-14%] rounded-full border-2 border-[#0066FF] shadow-[0_0_12px_rgba(0,102,255,0.55)]"
                     aria-hidden="true"
                   />
                 )}
@@ -464,18 +464,18 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                   fill={player.config.palette.fill}
                   rim={player.config.palette.rim}
                   size={40}
-                  className="w-full h-full drop-shadow-[0_4px_6px_rgba(0,0,0,0.45)]"
+                  className="w-full h-full drop-shadow-[0_4px_6px_rgba(15,23,42,0.35)]"
                 />
                 {player.hasShield && (
                   <span
                     title="Serpent Shield Active"
-                    className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-[#1A110B] flex items-center justify-center shadow ring-1 ring-[#1A110B]"
+                    className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-slate-900 flex items-center justify-center shadow ring-1 ring-slate-900"
                   >
                     <Shield className="w-2.5 h-2.5 fill-current" />
                   </span>
                 )}
                 {showEmote && (
-                  <span className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-[#1A110C] text-amber-200 ring-1 ring-amber-300/50 text-[10px] font-bold whitespace-nowrap shadow-md">
+                  <span className="absolute -top-7 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-slate-900 text-amber-300 text-[10px] font-bold whitespace-nowrap shadow-md">
                     {EMOTE_LABELS[player.lastEmote as EmoteType] || player.lastEmote}
                   </span>
                 )}
@@ -493,14 +493,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               }}
               className={`animate-callout-pop absolute z-40 px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap shadow-lg ring-1 ${
                 callout.tone === 'ladder'
-                  ? 'bg-emerald-950/95 text-emerald-200 ring-emerald-400/60'
+                  ? 'bg-emerald-600 text-white ring-emerald-300'
                   : callout.tone === 'snake'
-                    ? 'bg-rose-950/95 text-rose-200 ring-rose-400/60'
+                    ? 'bg-rose-600 text-white ring-rose-300'
                     : callout.tone === 'shield'
-                      ? 'bg-amber-950/95 text-amber-200 ring-amber-400/60'
+                      ? 'bg-amber-500 text-slate-950 ring-amber-200'
                       : callout.tone === 'gust'
-                        ? 'bg-teal-950/95 text-teal-200 ring-teal-400/60'
-                        : 'bg-violet-950/95 text-violet-200 ring-violet-400/60'
+                        ? 'bg-teal-600 text-white ring-teal-300'
+                        : 'bg-violet-600 text-white ring-violet-300'
               }`}
             >
               {callout.text}

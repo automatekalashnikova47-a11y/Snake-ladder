@@ -24,23 +24,23 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-dvh w-full bg-[#0B0E14] text-white flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-2xl bg-[#161B22] p-6 ring-1 ring-white/15 flex flex-col gap-4">
+        <div className="min-h-dvh w-full bg-[#F1F6FC] text-slate-900 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-3xl bg-white p-6 border border-[#D7E3F4] shadow-[0_8px_0_#D7E3F4] flex flex-col gap-4">
             <h1
-              className="text-2xl font-extrabold"
+              className="text-2xl font-extrabold text-slate-900"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               Connection Interrupted
             </h1>
-            <p className="text-sm text-slate-300 break-words">
-              Something went wrong while syncing the game session. You can reload to return to the table.
+            <p className="text-sm text-slate-600 break-words">
+              Something went wrong while syncing the game session. Reload to return to the arcade.
             </p>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-[#0B0E14] font-bold text-sm cursor-pointer"
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-[#0066FF] hover:bg-[#0052CC] text-white font-bold text-sm shadow-[0_4px_0_#0044AA] cursor-pointer"
             >
-              Reload Game
+              Reload Arcade
             </button>
           </div>
         </div>

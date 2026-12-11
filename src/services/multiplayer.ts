@@ -11,6 +11,7 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
   Timestamp,
   updateDoc,
   writeBatch,
@@ -23,6 +24,8 @@ import {
   MatchHistoryRecord,
   OnlineRoomDoc,
   OnlineRoomPlayerDoc,
+  XoxRoomDoc,
+  XoxVariant,
 } from '../types/game';
 
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -321,6 +324,144 @@ export function subscribeToRoom(
   };
 }
 
+// ============================================================================
+// XOX Online Multiplayer Rooms (Login-free by 6-char room code)
+// ============================================================================
+
+export async function createXoxRoom(
+  playerId: string,
+  variant: XoxVariant,
+  rawName: string
+): Promise<string> {
+  const hostName = sanitizeDisplayName(rawName, 'Player X');
+  const code = generateRoomCode();
+  const path = `xoxRooms/${code}`;
+
+  try {
+    await setDoc(doc(db, 'xoxRooms', code), {
+      code,
+      hostId: playerId,
+      guestId: '',
+      hostName,
+      guestName: '',
+      status: 'waiting',
+      variant,
+      board: '.........',
+      xQueue: '',
+      oQueue: '',
+      activePlayerId: playerId,
+      turnCount: 1,
+      winnerSymbol: '',
+      winnerName: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function joinXoxRoom(
+  playerId: string,
+  rawCode: string,
+  rawName: string
+): Promise<string> {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 6) {
+    throw new Error('Room code must be 6 letters or numbers.');
+  }
+
+  const path = `xoxRooms/${code}`;
+  const roomRef = doc(db, 'xoxRooms', code);
+
+  let snap;
+  try {
+    snap = await getDoc(roomRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    throw new Error(`No XOX room found with code ${code}.`);
+  }
+
+  const room = snap.data() as XoxRoomDoc;
+  if (room.hostId === playerId || room.guestId === playerId) {
+    return code;
+  }
+  if (room.status !== 'waiting' || room.guestId !== '') {
+    throw new Error('That XOX room is already full.');
+  }
+
+  const guestName = sanitizeDisplayName(rawName, 'Player O');
+  try {
+    await updateDoc(roomRef, {
+      guestId: playerId,
+      guestName,
+      status: 'playing',
+      updatedAt: serverTimestamp(),
+    });
+    return code;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function commitXoxMove(params: {
+  roomCode: string;
+  board: string;
+  xQueue: string;
+  oQueue: string;
+  activePlayerId: string;
+  turnCount: number;
+  status: 'playing' | 'finished';
+  winnerSymbol: '' | 'X' | 'O' | 'DRAW';
+  winnerName: string;
+}): Promise<void> {
+  const path = `xoxRooms/${params.roomCode}`;
+  try {
+    await updateDoc(doc(db, 'xoxRooms', params.roomCode), {
+      board: params.board,
+      xQueue: params.xQueue,
+      oQueue: params.oQueue,
+      activePlayerId: params.activePlayerId,
+      turnCount: params.turnCount,
+      status: params.status,
+      winnerSymbol: params.winnerSymbol,
+      winnerName: params.winnerName.slice(0, 24),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeToXoxRoom(
+  roomCode: string,
+  onRoom: (room: XoxRoomDoc | null) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `xoxRooms/${roomCode}`;
+  return onSnapshot(
+    doc(db, 'xoxRooms', roomCode),
+    (snapshot) => {
+      onRoom(snapshot.exists() ? (snapshot.data() as XoxRoomDoc) : null);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (e) {
+        onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    }
+  );
+}
+
+// ============================================================================
+// Private Match History (Google Sign-In required only here)
+// ============================================================================
+
 export async function saveUserMatchHistory(
   user: User,
   payload: Omit<MatchHistoryRecord, 'id' | 'userId' | 'playedAtMs'>
@@ -333,7 +474,7 @@ export async function saveUserMatchHistory(
       boardPreset: payload.boardPreset,
       outcome: payload.outcome,
       winnerName: payload.winnerName.slice(0, 32),
-      finalPosition: Math.max(1, Math.min(100, payload.finalPosition)),
+      finalPosition: Math.max(0, Math.min(100, payload.finalPosition)),
       rolls: Math.max(0, payload.rolls),
       laddersClimbed: Math.max(0, payload.laddersClimbed),
       snakesBitten: Math.max(0, payload.snakesBitten),
