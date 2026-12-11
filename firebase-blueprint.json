@@ -219,13 +219,13 @@
         },
         "xQueue": {
           "type": "string",
-          "maxLength": 3,
-          "pattern": "^[0-8]{0,3}$"
+          "maxLength": 5,
+          "pattern": "^[0-8]{0,5}$"
         },
         "oQueue": {
           "type": "string",
-          "maxLength": 3,
-          "pattern": "^[0-8]{0,3}$"
+          "maxLength": 5,
+          "pattern": "^[0-8]{0,5}$"
         },
         "activePlayerId": {
           "type": "string",

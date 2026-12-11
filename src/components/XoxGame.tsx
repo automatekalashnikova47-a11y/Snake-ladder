@@ -95,19 +95,23 @@ function applyMoveState(
   variant: XoxVariant
 ): { nextBoard: XoxCell[]; nextXQueue: number[]; nextOQueue: number[] } {
   const nextBoard = [...board];
+
+  if (variant !== 'bolt') {
+    nextBoard[index] = symbol;
+    return { nextBoard, nextXQueue: [], nextOQueue: [] };
+  }
+
   let nextXQueue = [...xQueue];
   let nextOQueue = [...oQueue];
 
-  if (variant === 'bolt') {
-    const activeQ = symbol === 'X' ? nextXQueue : nextOQueue;
-    if (activeQ.length >= 3) {
-      const oldest = activeQ[0];
-      nextBoard[oldest] = '';
-      if (symbol === 'X') {
-        nextXQueue = activeQ.slice(1);
-      } else {
-        nextOQueue = activeQ.slice(1);
-      }
+  const activeQ = symbol === 'X' ? nextXQueue : nextOQueue;
+  if (activeQ.length >= 3) {
+    const oldest = activeQ[0];
+    nextBoard[oldest] = '';
+    if (symbol === 'X') {
+      nextXQueue = activeQ.slice(1);
+    } else {
+      nextOQueue = activeQ.slice(1);
     }
   }
 
@@ -938,6 +942,10 @@ export const XoxGame: React.FC<XoxGameProps> = ({
                         </span>
                       </div>
                     </div>
+
+                    {onlineError && (
+                      <p className="text-xs text-rose-600 font-medium">{onlineError}</p>
+                    )}
 
                     <button
                       type="button"

@@ -5,7 +5,7 @@
 2. Room creation strictly validates schema keys (`hasAll` + `hasOnly`), starting state (`status == 'waiting'`, `turnCount == 1`), and server timestamps (`request.time`).
 3. Room `list` queries are completely disabled (`allow list: if false`) on both `/rooms` and `/xoxRooms` so rooms cannot be enumerated or scraped.
 4. Player documents (`/rooms/{roomId}/players/{playerId}`) enforce `getAfter` atomicity on creation, immutable seat/palette/join timestamps, and action-scoped updates.
-5. XOX rooms (`/xoxRooms/{roomId}`) validate fixed 9-char board strings (`^[XO.]{9}$`), bounded 3-char Bolt queues (`^[0-8]{0,3}$`), immutable `hostId`/`variant`/`createdAt`, single-guest joining (`guestId == '' -> validId`), host room closing, and forfeit/timeout completion.
+5. XOX rooms (`/xoxRooms/{roomId}`) validate fixed 9-char board strings (`^[XO.]{9}$`), bounded queues (`^[0-8]{0,5}$`), immutable `hostId`/`variant`/`createdAt`, single-guest joining (`guestId == '' -> validId`), host room closing, and forfeit/timeout completion.
 6. Terminal state locking prevents any updates to a room or XOX room once `status == 'finished'`, while active matches allow valid leave/forfeit transitions or inactive-turn skips.
 7. Match History (`/users/{userId}/history/{matchId}`) is strictly private and requires verified Google authentication (`request.auth.uid == userId && request.auth.token.email_verified == true`).
 

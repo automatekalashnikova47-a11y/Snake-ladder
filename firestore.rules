@@ -124,8 +124,8 @@ service cloud.firestore {
         && data.status in ['waiting', 'playing', 'finished']
         && data.variant in ['classic', 'bolt']
         && data.board is string && data.board.size() == 9 && data.board.matches('^[XO.]{9}$')
-        && data.xQueue is string && data.xQueue.size() <= 3 && data.xQueue.matches('^[0-8]{0,3}$')
-        && data.oQueue is string && data.oQueue.size() <= 3 && data.oQueue.matches('^[0-8]{0,3}$')
+        && data.xQueue is string && data.xQueue.size() <= 5 && data.xQueue.matches('^[0-8]{0,5}$')
+        && data.oQueue is string && data.oQueue.size() <= 5 && data.oQueue.matches('^[0-8]{0,5}$')
         && data.activePlayerId is string && isValidId(data.activePlayerId)
         && data.turnCount is int && data.turnCount >= 1 && data.turnCount <= 500
         && data.winnerSymbol in ['', 'X', 'O', 'DRAW']
